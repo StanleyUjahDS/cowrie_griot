@@ -507,139 +507,165 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
           onLongPressCancel: _resumeFromHold,
           child: Stack(
             children: [
-            PageView.builder(
-              controller: _pages,
-              itemCount: widget.stories.length,
-              onPageChanged: (value) {
-                _advancing = false;
-                _markViewed(widget.stories[value]);
-                setState(() => _index = value);
-                _loadCurrent();
-              },
-              itemBuilder: (_, index) => _content(widget.stories[index]),
-            ),
-            // Keep tap navigation underneath the header so the close and
-            // overflow controls remain interactive.
-            Positioned.fill(
-              child: Row(
-                children: [
-                  Expanded(child: GestureDetector(onTap: _previous)),
-                  Expanded(child: GestureDetector(onTap: _next)),
-                ],
+              PageView.builder(
+                controller: _pages,
+                itemCount: widget.stories.length,
+                onPageChanged: (value) {
+                  _advancing = false;
+                  _markViewed(widget.stories[value]);
+                  setState(() => _index = value);
+                  _loadCurrent();
+                },
+                itemBuilder: (_, index) => _content(widget.stories[index]),
               ),
-            ),
-            if (!_heldToPause)
-              Positioned(top: 10, left: 12, right: 12, child: _progressBars()),
-            if (!_heldToPause)
-              Positioned(
-              top: 24,
-              left: 18,
-              right: 8,
-              child: Row(
-                children: [
-                  GriotAvatar(radius: 18, avatarUrl: story.avatarUrl),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          story.isOwn ? 'Your status' : story.displayName,
-                          style: TextStyle(
-                            color: colors.onSurface,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        Text(
-                          _expiryLabel(story.expiresAt),
-                          style: TextStyle(
-                            color: colors.onSurfaceVariant,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colors.surface.withValues(alpha: .84),
-                      borderRadius: BorderRadius.circular(22),
-                      border: Border.all(
-                        color: colors.outlineVariant.withValues(alpha: .7),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: colors.shadow.withValues(alpha: .26),
-                          blurRadius: 10,
-                        ),
-                      ],
-                    ),
+              // Keep tap navigation underneath the header so the close and
+              // overflow controls remain interactive.
+              Positioned.fill(
+                child: Row(
+                  children: [
+                    Expanded(child: GestureDetector(onTap: _previous)),
+                    Expanded(child: GestureDetector(onTap: _next)),
+                  ],
+                ),
+              ),
+              if (!_heldToPause)
+                Positioned(
+                  top: 10,
+                  left: 12,
+                  right: 12,
+                  child: _progressBars(),
+                ),
+              if (!_heldToPause)
+                Positioned(
+                  top: 24,
+                  left: 18,
+                  right: 8,
+                  child: GestureDetector(
+                    onTap: story.userId.isEmpty || story.isOwn
+                        ? null
+                        : () => context.push('/camp/profile/${story.userId}'),
                     child: Row(
-                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (story.isOwn)
-                          InkWell(
-                            onTap: _showViewers,
-                            borderRadius: BorderRadius.circular(22),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 7,
+                        GriotAvatar(radius: 18, avatarUrl: story.avatarUrl),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                story.isOwn ? 'Your status' : story.displayName,
+                                style: TextStyle(
+                                  color: colors.onSurface,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.visibility_outlined,
-                                    size: 18,
-                                    color: colors.onSurface,
+                              if (!story.isOwn &&
+                                  story.username != null &&
+                                  story.username!.trim().isNotEmpty)
+                                Text(
+                                  story.username!.startsWith('@')
+                                      ? story.username!
+                                      : '@${story.username}',
+                                  style: TextStyle(
+                                    color: colors.onSurfaceVariant,
+                                    fontSize: 11,
                                   ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '${_viewerCount ?? 0}',
-                                    style: TextStyle(
-                                      color: colors.onSurface,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ],
+                                ),
+                              Text(
+                                _expiryLabel(story.expiresAt),
+                                style: TextStyle(
+                                  color: colors.onSurfaceVariant,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: colors.surface.withValues(alpha: .84),
+                            borderRadius: BorderRadius.circular(22),
+                            border: Border.all(
+                              color: colors.outlineVariant.withValues(
+                                alpha: .7,
                               ),
                             ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: colors.shadow.withValues(alpha: .26),
+                                blurRadius: 10,
+                              ),
+                            ],
                           ),
-                        IconButton(
-                          tooltip: story.isOwn ? 'More options' : 'Close',
-                          onPressed: story.isOwn
-                              ? _deleteCurrent
-                              : () => Navigator.pop(context),
-                          icon: Icon(
-                            story.isOwn ? Icons.more_vert_rounded : Icons.close,
-                            color: colors.onSurface,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (story.isOwn)
+                                InkWell(
+                                  onTap: _showViewers,
+                                  borderRadius: BorderRadius.circular(22),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 7,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.visibility_outlined,
+                                          size: 18,
+                                          color: colors.onSurface,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          '${_viewerCount ?? 0}',
+                                          style: TextStyle(
+                                            color: colors.onSurface,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              IconButton(
+                                tooltip: story.isOwn ? 'More options' : 'Close',
+                                onPressed: story.isOwn
+                                    ? _deleteCurrent
+                                    : () => Navigator.pop(context),
+                                icon: Icon(
+                                  story.isOwn
+                                      ? Icons.more_vert_rounded
+                                      : Icons.close,
+                                  color: colors.onSurface,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
+                        if (story.isOwn) ...[
+                          const SizedBox(width: 4),
+                          _statusHeaderButton(
+                            context,
+                            icon: Icons.close,
+                            tooltip: 'Close',
+                            onPressed: () => Navigator.pop(context),
+                          ),
+                        ],
                       ],
                     ),
                   ),
-                  if (story.isOwn) ...[
-                    const SizedBox(width: 4),
-                    _statusHeaderButton(
-                      context,
-                      icon: Icons.close,
-                      tooltip: 'Close',
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (!story.isOwn && !_heldToPause)
-              Positioned(
-                left: 14,
-                right: 14,
-                // Keep the reply control at the bottom edge, while lifting
-                // it only when the keyboard is actually visible.
-                bottom: replyBottom,
-                child: _buildReplyComposer(story),
-              ),
+                ),
+              if (!story.isOwn && !_heldToPause)
+                Positioned(
+                  left: 14,
+                  right: 14,
+                  // Keep the reply control at the bottom edge, while lifting
+                  // it only when the keyboard is actually visible.
+                  bottom: replyBottom,
+                  child: _buildReplyComposer(story),
+                ),
             ],
           ),
         ),
@@ -766,134 +792,143 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
 
   Widget _content(Story story) {
     final colors = Theme.of(context).colorScheme;
+    final style = StoryStyle.forTheme(context, story.styleKey);
     if (_isVideoStory(story) && _mediaUrl(story) != null) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          Center(
-            child: _videoError != null
-                ? Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.error_outline_rounded,
-                        color: colors.onSurfaceVariant,
-                        size: 42,
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        _videoError!,
-                        style: TextStyle(color: colors.onSurfaceVariant),
-                      ),
-                      TextButton.icon(
-                        onPressed: _loadCurrent,
-                        icon: const Icon(Icons.refresh_rounded),
-                        label: const Text('Try again'),
-                      ),
-                    ],
-                  )
-                : _videoReady && _video != null
-                ? Center(
-                    child: Padding(
-                      padding: EdgeInsets.only(bottom: story.isOwn ? 0 : 106),
-                      child: AspectRatio(
-                        aspectRatio: _video!.value.aspectRatio > 0
-                            ? _video!.value.aspectRatio
-                            : 16 / 9,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                          VideoPlayer(_video!),
-                          Align(
-                            alignment: Alignment.bottomCenter,
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 90),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: .42),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: IconButton(
-                                  tooltip: _video!.value.isPlaying
-                                      ? 'Pause video'
-                                      : 'Play video',
-                                  color: Colors.white,
-                                  iconSize: 30,
-                                  onPressed: () {
-                                    setState(() {
-                                      if (_video!.value.isPlaying) {
-                                        _video!.pause();
-                                        _progress?.stop();
-                                      } else {
-                                        _video!.play();
-                                        if (!_pausedForReply) {
-                                          _progress?.forward();
-                                        }
-                                      }
-                                    });
-                                  },
-                                  icon: Icon(
-                                    _video!.value.isPlaying
-                                        ? Icons.pause_rounded
-                                        : Icons.play_arrow_rounded,
+      return ColoredBox(
+        color: style.background,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Center(
+              child: _videoError != null
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.error_outline_rounded,
+                          color: colors.onSurfaceVariant,
+                          size: 42,
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          _videoError!,
+                          style: TextStyle(color: colors.onSurfaceVariant),
+                        ),
+                        TextButton.icon(
+                          onPressed: _loadCurrent,
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('Try again'),
+                        ),
+                      ],
+                    )
+                  : _videoReady && _video != null
+                  ? Center(
+                      child: Padding(
+                        padding: EdgeInsets.only(bottom: story.isOwn ? 0 : 106),
+                        child: AspectRatio(
+                          aspectRatio: _video!.value.aspectRatio > 0
+                              ? _video!.value.aspectRatio
+                              : 16 / 9,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              VideoPlayer(_video!),
+                              Align(
+                                alignment: Alignment.bottomCenter,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(bottom: 90),
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(
+                                        alpha: .42,
+                                      ),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: IconButton(
+                                      tooltip: _video!.value.isPlaying
+                                          ? 'Pause video'
+                                          : 'Play video',
+                                      color: Colors.white,
+                                      iconSize: 30,
+                                      onPressed: () {
+                                        setState(() {
+                                          if (_video!.value.isPlaying) {
+                                            _video!.pause();
+                                            _progress?.stop();
+                                          } else {
+                                            _video!.play();
+                                            if (!_pausedForReply) {
+                                              _progress?.forward();
+                                            }
+                                          }
+                                        });
+                                      },
+                                      icon: Icon(
+                                        _video!.value.isPlaying
+                                            ? Icons.pause_rounded
+                                            : Icons.play_arrow_rounded,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
+                            ],
                           ),
-                          ],
                         ),
                       ),
-                    ),
-                  )
-                : CircularProgressIndicator(color: colors.primary),
-          ),
-          _captionOverlay(story),
-        ],
+                    )
+                  : CircularProgressIndicator(color: colors.primary),
+            ),
+            _captionOverlay(story),
+          ],
+        ),
       );
     }
     if (story.contentType?.startsWith('audio/') == true &&
         story.mediaUrl != null) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          Center(
-            child: Padding(
-              padding: EdgeInsets.only(bottom: story.isOwn ? 0 : 106),
-              child: _audioReady
-                ? Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 116,
-                        height: 116,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: colors.surfaceContainerHighest,
-                          border: Border.all(color: colors.outline),
-                        ),
-                        child: Icon(
-                          Icons.graphic_eq_rounded,
-                          color: colors.primary,
-                          size: 58,
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      Text(
-                        'Audio status',
-                        style: TextStyle(
-                          color: colors.onSurface,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ],
-                  )
-                : CircularProgressIndicator(color: colors.primary),
+      return ColoredBox(
+        color: style.background,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Center(
+              child: Padding(
+                padding: EdgeInsets.only(bottom: story.isOwn ? 0 : 106),
+                child: _audioReady
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 116,
+                            height: 116,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: colors.surfaceContainerHighest,
+                              border: Border.all(color: colors.outline),
+                            ),
+                            child: Icon(
+                              Icons.graphic_eq_rounded,
+                              color: colors.primary,
+                              size: 58,
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          Text(
+                            'Audio status',
+                            style: TextStyle(
+                              color: colors.onSurface,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      )
+                    : CircularProgressIndicator(color: colors.primary),
+              ),
             ),
-          ),
-          _captionOverlay(story),
-        ],
+            _captionOverlay(story),
+          ],
+        ),
       );
     }
     if (story.mediaUrl != null) {
@@ -907,6 +942,22 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
                 imageUrl: story.mediaUrl!,
                 fit: BoxFit.contain,
                 width: double.infinity,
+                placeholder: (_, _) => ColoredBox(
+                  color: style.background,
+                  child: Center(
+                    child: CircularProgressIndicator(color: style.foreground),
+                  ),
+                ),
+                errorWidget: (_, _, _) => ColoredBox(
+                  color: style.background,
+                  child: Center(
+                    child: Icon(
+                      Icons.broken_image_outlined,
+                      color: style.foreground,
+                      size: 42,
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -918,14 +969,16 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       child: Container(
         width: double.infinity,
         height: double.infinity,
-        color: StoryStyle.forTheme(context, story.styleKey).background,
+        color: style.background,
         alignment: Alignment.center,
         padding: EdgeInsets.fromLTRB(32, 100, 32, story.isOwn ? 80 : 150),
         child: Text(
-          story.text ?? '',
+          story.text?.trim().isNotEmpty == true
+              ? story.text!.trim()
+              : 'Status update',
           textAlign: TextAlign.center,
           style: TextStyle(
-            color: StoryStyle.forTheme(context, story.styleKey).foreground,
+            color: style.foreground,
             fontSize: 28,
             height: 1.25,
             fontWeight: FontWeight.w700,
@@ -954,9 +1007,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       right: 18,
       // Leave a clear lane for the status reply composer. Without this
       // offset a long media caption can sit directly behind the input field.
-      bottom: story.isOwn
-          ? 28
-          : 132 + MediaQuery.viewInsetsOf(context).bottom,
+      bottom: story.isOwn ? 28 : 132 + MediaQuery.viewInsetsOf(context).bottom,
       child: IgnorePointer(
         child: DecoratedBox(
           decoration: BoxDecoration(
