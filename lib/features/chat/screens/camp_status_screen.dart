@@ -305,6 +305,14 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
           }
           final railStories = representatives.values.toList()
             ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          final statusCounts = <String, int>{};
+          for (final story in statuses) {
+            statusCounts.update(
+              story.userId,
+              (count) => count + 1,
+              ifAbsent: () => 1,
+            );
+          }
           return RefreshIndicator(
             onRefresh: () => provider.load(scope: 'camp', forceRefresh: true),
             child: ListView.separated(
@@ -316,6 +324,7 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
                   return CampStatusRail(
                     own: own,
                     stories: railStories,
+                    statusCounts: statusCounts,
                     // Prefer the avatar returned with the user's Camp Status
                     // from the backend; fall back to the hydrated profile
                     // only before the first status has been created.
@@ -518,6 +527,7 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
 class CampStatusRail extends StatelessWidget {
   final List<Story> own;
   final List<Story> stories;
+  final Map<String, int> statusCounts;
   final String? ownAvatarUrl;
   final VoidCallback onAdd;
   final VoidCallback onOpenOwn;
@@ -527,6 +537,7 @@ class CampStatusRail extends StatelessWidget {
     super.key,
     required this.own,
     required this.stories,
+    this.statusCounts = const <String, int>{},
     this.ownAvatarUrl,
     required this.onAdd,
     required this.onOpenOwn,
@@ -564,6 +575,7 @@ class CampStatusRail extends StatelessWidget {
                 label: own.isEmpty ? 'Your status' : 'Your update',
                 avatarUrl: ownAvatarUrl,
                 isOwn: true,
+                statusCount: own.length,
                 hasUnviewed: false,
                 onTap: own.isEmpty ? onAdd : onOpenOwn,
                 onAdd: onAdd,
@@ -573,6 +585,7 @@ class CampStatusRail extends StatelessWidget {
                   label: story.displayName,
                   avatarUrl: story.avatarUrl,
                   isOwn: false,
+                  statusCount: statusCounts[story.userId] ?? 1,
                   hasUnviewed: !story.viewed,
                   onTap: () => onOpen(story),
                 ),
@@ -589,6 +602,7 @@ class _CampStatusRailTile extends StatelessWidget {
   final String label;
   final String? avatarUrl;
   final bool isOwn;
+  final int statusCount;
   final bool hasUnviewed;
   final VoidCallback onTap;
   final VoidCallback? onAdd;
@@ -597,6 +611,7 @@ class _CampStatusRailTile extends StatelessWidget {
     required this.label,
     required this.avatarUrl,
     required this.isOwn,
+    this.statusCount = 1,
     required this.hasUnviewed,
     required this.onTap,
     this.onAdd,
@@ -646,6 +661,32 @@ class _CampStatusRailTile extends StatelessWidget {
                           Icons.add_rounded,
                           size: 15,
                           color: colors.onPrimary,
+                        ),
+                      ),
+                    ),
+                  if (statusCount > 0)
+                    Positioned(
+                      top: -2,
+                      right: -3,
+                      child: Container(
+                        constraints: const BoxConstraints(minWidth: 20),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.primary,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: colors.surface, width: 2),
+                        ),
+                        child: Text(
+                          '$statusCount',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: colors.onPrimary,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                          ),
                         ),
                       ),
                     ),

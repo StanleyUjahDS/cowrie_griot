@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:visibility_detector/visibility_detector.dart';
 import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../iap/providers/iap_provider.dart';
@@ -22,7 +23,9 @@ import '../../../core/services/navigation_scroll_service.dart';
 import '../models/space_model.dart';
 import '../models/chat_user.dart';
 import '../models/tale_categories.dart';
+import '../models/story_model.dart';
 import '../providers/messaging_provider.dart';
+import '../providers/stories_provider.dart';
 import '../../users/services/user_api_service.dart';
 import '../services/realtime_call_service.dart';
 import '../services/messaging_api_service.dart';
@@ -32,6 +35,8 @@ import '../widgets/camp_tip_sheet.dart';
 import '../widgets/camp_tale_components.dart';
 import '../widgets/camp_tale_media_gallery.dart';
 import '../widgets/chatting/report_content_sheet.dart';
+import 'camp_status_screen.dart';
+import 'status_viewer_screen.dart';
 import '../../users/providers/user_provider.dart';
 import '../../auth/auth_controller.dart';
 
@@ -141,6 +146,7 @@ class _LocalTale {
 
   _LocalTale copyWith({
     String? text,
+    int? viewCount,
     int? likeCount,
     int? downvoteCount,
     int? viewerVote,
@@ -172,7 +178,7 @@ class _LocalTale {
     linkDescription: linkDescription,
     linkThumbnailUrl: linkThumbnailUrl,
     commentCount: commentCount,
-    viewCount: viewCount,
+    viewCount: viewCount ?? this.viewCount,
     isBoosted: isBoosted,
     likeCount: likeCount ?? this.likeCount,
     downvoteCount: downvoteCount ?? this.downvoteCount,
@@ -302,6 +308,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
   String _selectedTaleCategory = 'All';
   final Set<String> _campInterests = <String>{};
   final Set<String> _expandedTaleThreads = <String>{};
+  final Set<String> _recordedTaleImpressions = <String>{};
   String _taleFeed = 'public';
   late final FocusNode _searchFocusNode;
   Timer? _socketRefreshTimer;
@@ -448,11 +455,13 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
   }
 
   Future<void> _loadInitialCamp() async {
+    final storiesProvider = context.read<StoriesProvider>();
     await _loadCampInterests();
     await Future.wait<void>([
       _loadSpaces(),
       _loadUpcomingSpaces(),
       _loadTales(),
+      storiesProvider.load(scope: 'camp'),
     ]);
     if (mounted) setState(() => _initialCampLoadComplete = true);
   }
@@ -616,248 +625,263 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
         }
         return;
       }
-      final remote = rawItems.whereType<Map>().map((raw) {
-        final item = Map<String, dynamic>.from(raw);
-        final author = item['author'] is Map
-            ? Map<String, dynamic>.from(item['author'] as Map)
-            : <String, dynamic>{};
-        final retellSource = item['retellSource'] is Map
-            ? Map<String, dynamic>.from(item['retellSource'] as Map)
-            : <String, dynamic>{};
-        final retellSourceAuthor = retellSource['author'] is Map
-            ? Map<String, dynamic>.from(retellSource['author'] as Map)
-            : <String, dynamic>{};
-        final threadMeta = item['thread'] is Map
-            ? Map<String, dynamic>.from(item['thread'] as Map)
-            : <String, dynamic>{};
-        final rawThreadParts = item['threadParts'] ?? item['thread_parts'];
-        final itemMediaUrls = _mediaUrlList(
-          item['mediaUrls'] ?? item['media_urls'],
-        );
-        final itemMedia = _absoluteMediaValue(
-          item['mediaUrl'] ?? item['media_url'],
-        );
-        final allItemMedia = <String>[
-          ...?itemMedia == null ? null : <String>[itemMedia],
-          ...itemMediaUrls.where((url) => url != itemMedia),
-        ];
-        return _LocalTale(
-          id: (item['id'] ?? item['taleId'] ?? item['tale_id'])?.toString(),
-          authorId:
-              (author['id'] ??
-                      author['userId'] ??
-                      author['user_id'] ??
-                      item['authorId'] ??
-                      item['author_id'] ??
-                      item['userId'] ??
-                      item['user_id'])
-                  ?.toString(),
-          authorWalletAddress:
-              (author['walletAddress'] ??
-                      author['wallet_address'] ??
-                      item['authorWalletAddress'] ??
-                      item['author_wallet_address'] ??
-                      item['walletAddress'] ??
-                      item['wallet_address'])
-                  ?.toString(),
-          text: '${item['content'] ?? ''}',
-          category: '${item['category'] ?? 'Personal'}',
-          createdAt:
-              DateTime.tryParse(
-                '${item['createdAt'] ?? item['created_at'] ?? ''}',
-              ) ??
-              DateTime.now(),
-          authorName:
-              '${author['displayName'] ?? author['display_name'] ?? item['display_name'] ?? item['displayName'] ?? item['username'] ?? 'Griot user'}',
-          authorAvatarUrl:
-              (author['avatarUrl'] ??
-                      author['avatar_url'] ??
-                      item['avatar_url'] ??
-                      item['avatarUrl'])
-                  ?.toString(),
-          authorIsPlus:
-              author['isPlus'] == true ||
-              author['is_plus'] == true ||
-              item['authorIsPlus'] == true ||
-              item['author_is_plus'] == true,
-          authorIsPioneer:
-              author['isPioneer'] == true ||
-              author['is_pioneer'] == true ||
-              item['authorIsPioneer'] == true ||
-              item['author_is_pioneer'] == true,
-          threadId:
-              item['threadId']?.toString() ?? item['thread_id']?.toString(),
-          threadPosition:
-              int.tryParse(
-                '${item['threadPosition'] ?? item['thread_position'] ?? 1}',
-              ) ??
-              1,
-          threadCount:
-              int.tryParse(
-                '${item['threadCount'] ?? item['thread_count'] ?? 1}',
-              ) ??
-              1,
-          mediaUrl: itemMedia,
-          mediaType:
-              item['mediaType']?.toString() ?? item['media_type']?.toString(),
-          mediaUrls: itemMediaUrls,
-          linkUrl: item['linkUrl']?.toString() ?? item['link_url']?.toString(),
-          linkTitle:
-              item['linkTitle']?.toString() ?? item['link_title']?.toString(),
-          linkDescription:
-              item['linkDescription']?.toString() ??
-              item['link_description']?.toString(),
-          linkThumbnailUrl:
-              item['linkThumbnailUrl']?.toString() ??
-              item['link_thumbnail_url']?.toString(),
-          commentCount:
-              int.tryParse(
-                '${item['commentCount'] ?? item['comment_count'] ?? 0}',
-              ) ??
-              0,
-          viewCount:
-              int.tryParse(
-                '${item['viewCount'] ?? item['view_count'] ?? item['views'] ?? 0}',
-              ) ??
-              0,
-          isBoosted: item['isBoosted'] == true || item['is_boosted'] == true,
-          likeCount:
-              int.tryParse(
-                '${item['upvoteCount'] ?? item['upvote_count'] ?? 0}',
-              ) ??
-              0,
-          downvoteCount:
-              int.tryParse(
-                '${item['downvoteCount'] ?? item['downvote_count'] ?? 0}',
-              ) ??
-              0,
-          viewerVote:
-              int.tryParse(
-                '${item['viewerVote'] ?? item['viewer_vote'] ?? 0}',
-              ) ??
-              0,
-          viewerUpvoted:
-              item['viewerUpvoted'] == true ||
-              item['viewer_upvoted'] == true ||
-              int.tryParse(
-                    '${item['viewerVote'] ?? item['viewer_vote'] ?? 0}',
-                  ) ==
+      final ownId = context.read<UserProvider>().user?.id.trim();
+      final remote = rawItems
+          .whereType<Map>()
+          .map((raw) {
+            final item = Map<String, dynamic>.from(raw);
+            final author = item['author'] is Map
+                ? Map<String, dynamic>.from(item['author'] as Map)
+                : <String, dynamic>{};
+            final retellSource = item['retellSource'] is Map
+                ? Map<String, dynamic>.from(item['retellSource'] as Map)
+                : <String, dynamic>{};
+            final retellSourceAuthor = retellSource['author'] is Map
+                ? Map<String, dynamic>.from(retellSource['author'] as Map)
+                : <String, dynamic>{};
+            final threadMeta = item['thread'] is Map
+                ? Map<String, dynamic>.from(item['thread'] as Map)
+                : <String, dynamic>{};
+            final rawThreadParts = item['threadParts'] ?? item['thread_parts'];
+            final itemMediaUrls = _mediaUrlList(
+              item['mediaUrls'] ?? item['media_urls'],
+            );
+            final itemMedia = _absoluteMediaValue(
+              item['mediaUrl'] ?? item['media_url'],
+            );
+            final allItemMedia = <String>[
+              ...?itemMedia == null ? null : <String>[itemMedia],
+              ...itemMediaUrls.where((url) => url != itemMedia),
+            ];
+            return _LocalTale(
+              id: (item['id'] ?? item['taleId'] ?? item['tale_id'])?.toString(),
+              authorId:
+                  (author['id'] ??
+                          author['userId'] ??
+                          author['user_id'] ??
+                          item['authorId'] ??
+                          item['author_id'] ??
+                          item['userId'] ??
+                          item['user_id'])
+                      ?.toString(),
+              authorWalletAddress:
+                  (author['walletAddress'] ??
+                          author['wallet_address'] ??
+                          item['authorWalletAddress'] ??
+                          item['author_wallet_address'] ??
+                          item['walletAddress'] ??
+                          item['wallet_address'])
+                      ?.toString(),
+              text: '${item['content'] ?? ''}',
+              category: '${item['category'] ?? 'Personal'}',
+              createdAt:
+                  DateTime.tryParse(
+                    '${item['createdAt'] ?? item['created_at'] ?? ''}',
+                  ) ??
+                  DateTime.now(),
+              authorName:
+                  '${author['displayName'] ?? author['display_name'] ?? item['display_name'] ?? item['displayName'] ?? item['username'] ?? 'Griot user'}',
+              authorAvatarUrl:
+                  (author['avatarUrl'] ??
+                          author['avatar_url'] ??
+                          item['avatar_url'] ??
+                          item['avatarUrl'])
+                      ?.toString(),
+              authorIsPlus:
+                  author['isPlus'] == true ||
+                  author['is_plus'] == true ||
+                  item['authorIsPlus'] == true ||
+                  item['author_is_plus'] == true,
+              authorIsPioneer:
+                  author['isPioneer'] == true ||
+                  author['is_pioneer'] == true ||
+                  item['authorIsPioneer'] == true ||
+                  item['author_is_pioneer'] == true,
+              threadId:
+                  item['threadId']?.toString() ?? item['thread_id']?.toString(),
+              threadPosition:
+                  int.tryParse(
+                    '${item['threadPosition'] ?? item['thread_position'] ?? 1}',
+                  ) ??
                   1,
-          viewerDownvoted:
-              item['viewerDownvoted'] == true ||
-              item['viewer_downvoted'] == true ||
-              int.tryParse(
+              threadCount:
+                  int.tryParse(
+                    '${item['threadCount'] ?? item['thread_count'] ?? 1}',
+                  ) ??
+                  1,
+              mediaUrl: itemMedia,
+              mediaType:
+                  item['mediaType']?.toString() ??
+                  item['media_type']?.toString(),
+              mediaUrls: itemMediaUrls,
+              linkUrl:
+                  item['linkUrl']?.toString() ?? item['link_url']?.toString(),
+              linkTitle:
+                  item['linkTitle']?.toString() ??
+                  item['link_title']?.toString(),
+              linkDescription:
+                  item['linkDescription']?.toString() ??
+                  item['link_description']?.toString(),
+              linkThumbnailUrl:
+                  item['linkThumbnailUrl']?.toString() ??
+                  item['link_thumbnail_url']?.toString(),
+              commentCount:
+                  int.tryParse(
+                    '${item['commentCount'] ?? item['comment_count'] ?? 0}',
+                  ) ??
+                  0,
+              viewCount:
+                  int.tryParse(
+                    '${item['viewCount'] ?? item['view_count'] ?? item['views'] ?? 0}',
+                  ) ??
+                  0,
+              isBoosted:
+                  item['isBoosted'] == true || item['is_boosted'] == true,
+              likeCount:
+                  int.tryParse(
+                    '${item['upvoteCount'] ?? item['upvote_count'] ?? 0}',
+                  ) ??
+                  0,
+              downvoteCount:
+                  int.tryParse(
+                    '${item['downvoteCount'] ?? item['downvote_count'] ?? 0}',
+                  ) ??
+                  0,
+              viewerVote:
+                  int.tryParse(
                     '${item['viewerVote'] ?? item['viewer_vote'] ?? 0}',
-                  ) ==
-                  -1,
-          retellCount:
-              int.tryParse(
-                '${item['retellCount'] ?? item['retell_count'] ?? 0}',
-              ) ??
-              0,
-          coTellCount:
-              int.tryParse(
-                '${item['coTellCount'] ?? item['co_tell_count'] ?? 0}',
-              ) ??
-              0,
-          retellSourceId:
-              (item['retellSourceId'] ??
-                      item['retell_source_id'] ??
-                      item['retellOfTaleId'] ??
-                      item['retell_of_tale_id'])
-                  ?.toString(),
-          retellSourceContent:
-              (item['retellSourceContent'] ?? item['retell_source_content'])
-                  ?.toString(),
-          retellSourceAuthorId:
-              (item['retellSourceAuthorId'] ??
-                      item['retell_source_author_id'] ??
-                      retellSource['authorId'] ??
-                      retellSource['author_id'] ??
-                      retellSourceAuthor['id'] ??
-                      retellSourceAuthor['userId'] ??
-                      retellSourceAuthor['user_id'])
-                  ?.toString(),
-          retellSourceAuthorName:
-              (item['retellSourceAuthorName'] ??
-                      item['retell_source_author_name'] ??
-                      retellSource['authorName'] ??
-                      retellSource['author_name'] ??
-                      item['originalAuthorName'] ??
-                      item['original_author_name'] ??
-                      threadMeta['authorName'] ??
-                      threadMeta['author_name'] ??
-                      (retellSource['author'] is Map
-                          ? (retellSource['author'] as Map)['displayName']
-                          : null))
-                  ?.toString(),
-          retellSourceAuthorUsername:
-              (item['retellSourceAuthorUsername'] ??
-                      item['retell_source_author_username'] ??
-                      retellSource['authorUsername'] ??
-                      retellSource['author_username'] ??
-                      retellSourceAuthor['username'])
-                  ?.toString(),
-          retellSourceAuthorIsPlus:
-              item['retellSourceAuthorIsPlus'] == true ||
-              item['retell_source_author_is_plus'] == true ||
-              retellSource['authorIsPlus'] == true ||
-              retellSourceAuthor['isPlus'] == true ||
-              retellSourceAuthor['is_plus'] == true,
-          retellSourceAuthorIsPioneer:
-              item['retellSourceAuthorIsPioneer'] == true ||
-              item['retell_source_author_is_pioneer'] == true ||
-              retellSource['authorIsPioneer'] == true ||
-              retellSourceAuthor['isPioneer'] == true ||
-              retellSourceAuthor['is_pioneer'] == true,
-          retellSourceAuthorAvatarUrl:
-              (item['retellSourceAuthorAvatarUrl'] ??
-                      item['retell_source_author_avatar_url'] ??
-                      retellSource['authorAvatarUrl'] ??
-                      retellSource['author_avatar_url'] ??
-                      retellSourceAuthor['avatarUrl'] ??
-                      retellSourceAuthor['avatar_url'])
-                  ?.toString(),
-          retellSourceMediaUrls: _mediaUrlList(
-            item['retellSourceMediaUrls'] ??
-                item['retell_source_media_urls'] ??
-                retellSource['mediaUrls'] ??
-                retellSource['media_urls'] ??
-                retellSource['mediaUrl'] ??
-                retellSource['media_url'] ??
-                item['retellSourceMediaUrl'] ??
-                item['retell_source_media_url'],
-          ),
-          threadOriginalAuthorName:
-              (item['threadOriginalAuthorName'] ??
-                      item['thread_original_author_name'] ??
-                      threadMeta['originalAuthorName'] ??
-                      threadMeta['original_author_name'])
-                  ?.toString(),
-          threadOriginalAuthorId:
-              (item['threadOriginalAuthorId'] ??
-                      item['thread_original_author_id'] ??
-                      threadMeta['originalAuthorId'] ??
-                      threadMeta['original_author_id'] ??
-                      threadMeta['authorId'] ??
-                      threadMeta['author_id'])
-                  ?.toString(),
-          threadOriginalAuthorAvatarUrl:
-              (item['threadOriginalAuthorAvatarUrl'] ??
-                      item['thread_original_author_avatar_url'] ??
-                      threadMeta['originalAuthorAvatarUrl'] ??
-                      threadMeta['original_author_avatar_url'])
-                  ?.toString(),
-          threadParts: _threadPartList(
-            rawThreadParts,
-            fallback: '${item['content'] ?? ''}',
-          ),
-          threadPartMediaUrls: _threadPartMediaList(
-            rawThreadParts,
-            fallback: allItemMedia,
-          ),
-        );
-      }).toList();
+                  ) ??
+                  0,
+              viewerUpvoted:
+                  item['viewerUpvoted'] == true ||
+                  item['viewer_upvoted'] == true ||
+                  int.tryParse(
+                        '${item['viewerVote'] ?? item['viewer_vote'] ?? 0}',
+                      ) ==
+                      1,
+              viewerDownvoted:
+                  item['viewerDownvoted'] == true ||
+                  item['viewer_downvoted'] == true ||
+                  int.tryParse(
+                        '${item['viewerVote'] ?? item['viewer_vote'] ?? 0}',
+                      ) ==
+                      -1,
+              retellCount:
+                  int.tryParse(
+                    '${item['retellCount'] ?? item['retell_count'] ?? 0}',
+                  ) ??
+                  0,
+              coTellCount:
+                  int.tryParse(
+                    '${item['coTellCount'] ?? item['co_tell_count'] ?? 0}',
+                  ) ??
+                  0,
+              retellSourceId:
+                  (item['retellSourceId'] ??
+                          item['retell_source_id'] ??
+                          item['retellOfTaleId'] ??
+                          item['retell_of_tale_id'])
+                      ?.toString(),
+              retellSourceContent:
+                  (item['retellSourceContent'] ?? item['retell_source_content'])
+                      ?.toString(),
+              retellSourceAuthorId:
+                  (item['retellSourceAuthorId'] ??
+                          item['retell_source_author_id'] ??
+                          retellSource['authorId'] ??
+                          retellSource['author_id'] ??
+                          retellSourceAuthor['id'] ??
+                          retellSourceAuthor['userId'] ??
+                          retellSourceAuthor['user_id'])
+                      ?.toString(),
+              retellSourceAuthorName:
+                  (item['retellSourceAuthorName'] ??
+                          item['retell_source_author_name'] ??
+                          retellSource['authorName'] ??
+                          retellSource['author_name'] ??
+                          item['originalAuthorName'] ??
+                          item['original_author_name'] ??
+                          threadMeta['authorName'] ??
+                          threadMeta['author_name'] ??
+                          (retellSource['author'] is Map
+                              ? (retellSource['author'] as Map)['displayName']
+                              : null))
+                      ?.toString(),
+              retellSourceAuthorUsername:
+                  (item['retellSourceAuthorUsername'] ??
+                          item['retell_source_author_username'] ??
+                          retellSource['authorUsername'] ??
+                          retellSource['author_username'] ??
+                          retellSourceAuthor['username'])
+                      ?.toString(),
+              retellSourceAuthorIsPlus:
+                  item['retellSourceAuthorIsPlus'] == true ||
+                  item['retell_source_author_is_plus'] == true ||
+                  retellSource['authorIsPlus'] == true ||
+                  retellSourceAuthor['isPlus'] == true ||
+                  retellSourceAuthor['is_plus'] == true,
+              retellSourceAuthorIsPioneer:
+                  item['retellSourceAuthorIsPioneer'] == true ||
+                  item['retell_source_author_is_pioneer'] == true ||
+                  retellSource['authorIsPioneer'] == true ||
+                  retellSourceAuthor['isPioneer'] == true ||
+                  retellSourceAuthor['is_pioneer'] == true,
+              retellSourceAuthorAvatarUrl:
+                  (item['retellSourceAuthorAvatarUrl'] ??
+                          item['retell_source_author_avatar_url'] ??
+                          retellSource['authorAvatarUrl'] ??
+                          retellSource['author_avatar_url'] ??
+                          retellSourceAuthor['avatarUrl'] ??
+                          retellSourceAuthor['avatar_url'])
+                      ?.toString(),
+              retellSourceMediaUrls: _mediaUrlList(
+                item['retellSourceMediaUrls'] ??
+                    item['retell_source_media_urls'] ??
+                    retellSource['mediaUrls'] ??
+                    retellSource['media_urls'] ??
+                    retellSource['mediaUrl'] ??
+                    retellSource['media_url'] ??
+                    item['retellSourceMediaUrl'] ??
+                    item['retell_source_media_url'],
+              ),
+              threadOriginalAuthorName:
+                  (item['threadOriginalAuthorName'] ??
+                          item['thread_original_author_name'] ??
+                          threadMeta['originalAuthorName'] ??
+                          threadMeta['original_author_name'])
+                      ?.toString(),
+              threadOriginalAuthorId:
+                  (item['threadOriginalAuthorId'] ??
+                          item['thread_original_author_id'] ??
+                          threadMeta['originalAuthorId'] ??
+                          threadMeta['original_author_id'] ??
+                          threadMeta['authorId'] ??
+                          threadMeta['author_id'])
+                      ?.toString(),
+              threadOriginalAuthorAvatarUrl:
+                  (item['threadOriginalAuthorAvatarUrl'] ??
+                          item['thread_original_author_avatar_url'] ??
+                          threadMeta['originalAuthorAvatarUrl'] ??
+                          threadMeta['original_author_avatar_url'])
+                      ?.toString(),
+              threadParts: _threadPartList(
+                rawThreadParts,
+                fallback: '${item['content'] ?? ''}',
+              ),
+              threadPartMediaUrls: _threadPartMediaList(
+                rawThreadParts,
+                fallback: allItemMedia,
+              ),
+            );
+          })
+          .where((tale) {
+            // Following is reserved for followed creators; your own Tales belong
+            // in Public/For You and should not make this tab look self-only.
+            return _taleFeed != 'following' ||
+                ownId == null ||
+                tale.authorId != ownId;
+          })
+          .toList(growable: false);
       final groupedThreads = <String, List<_LocalTale>>{};
       final standalone = <_LocalTale>[];
       for (final tale in remote) {
@@ -899,7 +923,13 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
       // Materialise this before replacing the backing list. Keeping it lazy
       // would make local drafts disappear when the list is cleared below.
       final localOnly = _localTales
-          .where((tale) => tale.id == null || !existingIds.contains(tale.id))
+          .where(
+            (tale) =>
+                (_taleFeed != 'following' ||
+                    ownId == null ||
+                    tale.authorId != ownId) &&
+                (tale.id == null || !existingIds.contains(tale.id)),
+          )
           .toList(growable: false);
       final nextCursor =
           result['nextCursor']?.toString() ??
@@ -1265,13 +1295,20 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
         _setChromeVisible(true);
       }
     }
-    if (!_feedScrollController.hasClients ||
-        _loading ||
-        !_hasMore ||
-        _searchQuery.trim().isNotEmpty) {
+    if (!_feedScrollController.hasClients || _searchQuery.trim().isNotEmpty) {
       return;
     }
-    if (_feedScrollController.position.extentAfter < 500) {
+    if (_feedScrollController.position.extentAfter >= 500) {
+      return;
+    }
+    // Tales and Campfires are separate paginated feeds. Keep the cursor for
+    // each surface independent so reaching the end of one tab cannot fetch
+    // or reset the other tab's data.
+    if (_campfireTab == 0) {
+      if (!_loadingTales && _hasMoreTales) {
+        unawaited(_loadTales(nextPage: true));
+      }
+    } else if (!_loading && _hasMore) {
       _loadSpaces(nextPage: true);
     }
   }
@@ -1511,6 +1548,18 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
           ),
         ),
         actions: [
+          AnimatedOpacity(
+            duration: const Duration(milliseconds: 220),
+            opacity: _chromeVisible ? 1 : 0,
+            child: IgnorePointer(
+              ignoring: !_chromeVisible,
+              child: IconButton(
+                tooltip: 'Camp Status',
+                onPressed: () => context.push('/camp/status'),
+                icon: const Icon(Icons.auto_awesome_outlined),
+              ),
+            ),
+          ),
           AnimatedOpacity(
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
@@ -2723,18 +2772,11 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
             },
           ),
           const SizedBox(height: 14),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              _taleFeedDescription,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontSize: 12,
-                height: 1.25,
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
+          // Camp Status is intentionally presented as its own compact rail;
+          // the feed description is omitted here so it does not look like a
+          // second personal-status heading or crowd the Camp header.
+          _campStatusRail(context),
+          const SizedBox(height: 2),
           Align(
             alignment: Alignment.centerLeft,
             child: Text(
@@ -2846,6 +2888,74 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _campStatusRail(BuildContext context) {
+    return Consumer<StoriesProvider>(
+      builder: (context, provider, _) {
+        final statuses = provider.campStories;
+        final own = statuses
+            .where((story) => story.isOwn)
+            .toList(growable: false);
+        final statusCounts = <String, int>{};
+        for (final status in statuses) {
+          statusCounts.update(
+            status.userId,
+            (count) => count + 1,
+            ifAbsent: () => 1,
+          );
+        }
+        final representatives = <String, Story>{};
+        for (final story in statuses) {
+          if (story.isOwn) continue;
+          final previous = representatives[story.userId];
+          if (previous == null || story.createdAt.isAfter(previous.createdAt)) {
+            representatives[story.userId] = story;
+          }
+        }
+        final stories = representatives.values.toList()
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        final backendOwnAvatar = own.isNotEmpty ? own.last.avatarUrl : null;
+        return CampStatusRail(
+          own: own,
+          stories: stories,
+          statusCounts: statusCounts,
+          ownAvatarUrl:
+              backendOwnAvatar ?? context.read<UserProvider>().user?.avatarUrl,
+          onAdd: () => context.push('/camp/status'),
+          onOpenOwn: () => _openCampStatus(context, own),
+          onOpen: (story) {
+            final group = statuses
+                .where((item) => item.userId == story.userId)
+                .toList(growable: false);
+            _openCampStatus(context, group, story: story);
+          },
+        );
+      },
+    );
+  }
+
+  void _openCampStatus(
+    BuildContext context,
+    List<Story> stories, {
+    Story? story,
+  }) {
+    if (stories.isEmpty) {
+      context.push('/camp/status');
+      return;
+    }
+    final initial = story == null
+        ? stories.length - 1
+        : stories.indexWhere((item) => item.id == story.id);
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => StatusViewerScreen(
+          stories: stories,
+          initialIndex: initial < 0 ? 0 : initial,
+          provider: context.read<StoriesProvider>(),
+        ),
       ),
     );
   }
@@ -3167,12 +3277,6 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
     );
   }
 
-  String get _taleFeedDescription => switch (_taleFeed) {
-    'following' => 'Tales from people you follow, including their public posts.',
-    'for_you' => 'Recommended Tales based on your interests, reading, and activity.',
-    _ => 'Public discovery: fresh Tales from followed creators and the wider community.',
-  };
-
   void _swipeSection(
     DragEndDetails details,
     List<String> values,
@@ -3191,357 +3295,382 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
 
   Widget _taleCard(BuildContext context, _LocalTale tale) {
     final colors = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: CampTaleCardSurface(
-        margin: EdgeInsets.zero,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(20),
-          onTap: tale.id == null
-              ? null
-              : () => context.push('/tale/${tale.id}', extra: tale.toJson()),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              CampTaleHeader(
-                authorName: tale.authorName,
-                avatarUrl: tale.authorAvatarUrl,
-                isPlus: tale.authorIsPlus,
-                isPioneer: tale.authorIsPioneer,
-                inlineBadges: [
-                  if (tale.category.isNotEmpty)
-                    _taleBadge(
-                      context,
-                      tale.category,
-                      colors.surfaceContainerHighest,
-                      foreground: colors.onSurfaceVariant,
-                    ),
-                  if (tale.threadCount > 1)
-                    _taleBadge(
-                      context,
-                      'Part ${tale.threadPosition}/${tale.threadCount}',
-                      colors.surfaceContainerHighest,
-                      foreground: colors.onSurfaceVariant,
-                    ),
-                  if (tale.isBoosted)
-                    _taleBadge(
-                      context,
-                      'Boosted',
-                      colors.primary.withValues(alpha: .16),
-                      foreground: colors.primary,
-                    ),
-                ],
-                subtitle: [
-                  _formatTaleTime(tale.createdAt),
-                  if (tale.retellSourceAuthorName?.trim().isNotEmpty == true)
-                    'Originally by ${tale.retellSourceAuthorName}',
-                ].join(' · '),
-                attribution:
-                    tale.retellSourceAuthorName?.trim().isNotEmpty != true &&
-                        tale.threadOriginalAuthorName?.trim().isNotEmpty ==
-                            true &&
-                        tale.threadPosition > 1
-                    ? InkWell(
-                        onTap: tale.threadOriginalAuthorId == null
-                            ? null
-                            : () => context.push(
-                                '/camp/profile/${tale.threadOriginalAuthorId}',
-                              ),
-                        borderRadius: BorderRadius.circular(8),
-                        child: Text(
-                          'Started by ${tale.threadOriginalAuthorName}',
-                          style: TextStyle(
-                            color: colors.onSurfaceVariant,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      )
-                    : null,
-                onAuthorTap: tale.authorId == null
-                    ? null
-                    : () => _openTaleAuthor(tale),
-                menu: PopupMenuButton<String>(
-                  padding: EdgeInsets.zero,
-                  iconSize: 24,
-                  offset: const Offset(0, 42),
-                  useRootNavigator: true,
-                  tooltip: 'Tale options',
-                  onSelected: (value) {
-                    switch (value) {
-                      case 'copy':
-                        unawaited(_copyTaleLink(tale));
-                      case 'continue':
-                        unawaited(_continueTale(tale));
-                      case 'delete':
-                        unawaited(_deleteTale(tale));
-                      case 'mute':
-                        if (tale.authorId != null) {
-                          unawaited(_muteTaleAuthor(tale.authorId!));
-                        }
-                      case 'block':
-                        if (tale.authorId != null) {
-                          unawaited(_blockTaleAuthor(tale.authorId!));
-                        }
-                      case 'report':
-                        if (tale.id != null) {
-                          unawaited(
-                            ReportContentSheet.show(
-                              context: context,
-                              targetType: 'tale',
-                              targetId: tale.id!,
-                              subjectLabel: 'Tale',
-                            ),
-                          );
-                        }
-                    }
-                  },
-                  itemBuilder: (_) {
-                    final isOwn = _isOwnTale(tale);
-                    return [
-                      if (tale.threadId != null && tale.threadId!.isNotEmpty)
-                        const PopupMenuItem(
-                          value: 'continue',
-                          child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(Icons.add_link_rounded),
-                            title: Text('Continue this Tale'),
-                          ),
-                        ),
-                      const PopupMenuItem(
-                        value: 'copy',
-                        child: ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(Icons.link_rounded),
-                          title: Text('Copy Tale link'),
-                        ),
+    return VisibilityDetector(
+      key: ValueKey(
+        'tale-impression-${tale.id ?? tale.createdAt.toIso8601String()}',
+      ),
+      onVisibilityChanged: (info) {
+        if (info.visibleFraction >= .5) _recordTaleImpression(tale);
+      },
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: CampTaleCardSurface(
+          margin: EdgeInsets.zero,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: tale.id == null
+                ? null
+                : () => context.push('/tale/${tale.id}', extra: tale.toJson()),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CampTaleHeader(
+                  authorName: tale.authorName,
+                  avatarUrl: tale.authorAvatarUrl,
+                  isPlus: tale.authorIsPlus,
+                  isPioneer: tale.authorIsPioneer,
+                  inlineBadges: [
+                    if (tale.category.isNotEmpty)
+                      _taleBadge(
+                        context,
+                        tale.category,
+                        colors.surfaceContainerHighest,
+                        foreground: colors.onSurfaceVariant,
                       ),
-                      if (isOwn)
-                        const PopupMenuItem(
-                          value: 'delete',
-                          child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(Icons.delete_outline_rounded),
-                            title: Text('Delete Tale'),
+                    if (tale.threadCount > 1)
+                      _taleBadge(
+                        context,
+                        'Part ${tale.threadPosition}/${tale.threadCount}',
+                        colors.surfaceContainerHighest,
+                        foreground: colors.onSurfaceVariant,
+                      ),
+                    if (tale.isBoosted)
+                      _taleBadge(
+                        context,
+                        'Boosted',
+                        colors.primary.withValues(alpha: .16),
+                        foreground: colors.primary,
+                      ),
+                  ],
+                  subtitle: [
+                    _formatTaleTime(tale.createdAt),
+                    if (tale.retellSourceAuthorName?.trim().isNotEmpty == true)
+                      'Originally by ${tale.retellSourceAuthorName}',
+                  ].join(' · '),
+                  attribution:
+                      tale.retellSourceAuthorName?.trim().isNotEmpty != true &&
+                          tale.threadOriginalAuthorName?.trim().isNotEmpty ==
+                              true &&
+                          tale.threadPosition > 1
+                      ? InkWell(
+                          onTap: tale.threadOriginalAuthorId == null
+                              ? null
+                              : () => context.push(
+                                  '/camp/profile/${tale.threadOriginalAuthorId}',
+                                ),
+                          borderRadius: BorderRadius.circular(8),
+                          child: Text(
+                            'Started by ${tale.threadOriginalAuthorName}',
+                            style: TextStyle(
+                              color: colors.onSurfaceVariant,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                        ),
-                      if (!isOwn && tale.authorId != null) ...[
-                        const PopupMenuItem(
-                          value: 'mute',
-                          child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(Icons.volume_off_outlined),
-                            title: Text('Mute this creator'),
-                          ),
-                        ),
-                        const PopupMenuItem(
-                          value: 'block',
-                          child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(Icons.block_outlined),
-                            title: Text('Block this creator'),
-                          ),
-                        ),
-                        if (tale.id != null)
+                        )
+                      : null,
+                  onAuthorTap: tale.authorId == null
+                      ? null
+                      : () => _openTaleAuthor(tale),
+                  menu: PopupMenuButton<String>(
+                    padding: EdgeInsets.zero,
+                    iconSize: 24,
+                    offset: const Offset(0, 42),
+                    useRootNavigator: true,
+                    tooltip: 'Tale options',
+                    onSelected: (value) {
+                      switch (value) {
+                        case 'copy':
+                          unawaited(_copyTaleLink(tale));
+                        case 'continue':
+                          unawaited(_continueTale(tale));
+                        case 'delete':
+                          unawaited(_deleteTale(tale));
+                        case 'mute':
+                          if (tale.authorId != null) {
+                            unawaited(_muteTaleAuthor(tale.authorId!));
+                          }
+                        case 'block':
+                          if (tale.authorId != null) {
+                            unawaited(_blockTaleAuthor(tale.authorId!));
+                          }
+                        case 'report':
+                          if (tale.id != null) {
+                            unawaited(
+                              ReportContentSheet.show(
+                                context: context,
+                                targetType: 'tale',
+                                targetId: tale.id!,
+                                subjectLabel: 'Tale',
+                              ),
+                            );
+                          }
+                      }
+                    },
+                    itemBuilder: (_) {
+                      final isOwn = _isOwnTale(tale);
+                      return [
+                        if (tale.threadId != null && tale.threadId!.isNotEmpty)
                           const PopupMenuItem(
-                            value: 'report',
+                            value: 'continue',
                             child: ListTile(
                               contentPadding: EdgeInsets.zero,
-                              leading: Icon(Icons.flag_outlined),
-                              title: Text('Report Tale'),
+                              leading: Icon(Icons.add_link_rounded),
+                              title: Text('Continue this Tale'),
                             ),
                           ),
-                      ],
-                    ];
-                  },
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (tale.threadCount > 1 && tale.threadParts.length > 1)
-                _threadPreview(context, tale)
-              else ...[
-                CampTaleText(
-                  key: ValueKey('text-${tale.id}'),
-                  text: tale.text,
-                  fontSize: 17,
-                ),
-                if (tale.mediaUrl != null || tale.mediaUrls.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  _taleMediaGallery(context, tale),
-                ],
-              ],
-              if (tale.retellSourceId == null &&
-                  tale.threadCount > 1 &&
-                  tale.threadPosition > 1 &&
-                  tale.threadParts.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                CampTaleReshareCard(
-                  label: 'Co-telling · Original Tale',
-                  sourceAuthorName: tale.threadOriginalAuthorName ?? '',
-                  sourceAuthorAvatarUrl: tale.threadOriginalAuthorAvatarUrl,
-                  sourceText: tale.threadParts.first,
-                  sourceMediaUrls: tale.threadPartMediaUrls.isNotEmpty
-                      ? tale.threadPartMediaUrls.first
-                      : const [],
-                  onAuthorTap: tale.threadOriginalAuthorId == null
-                      ? null
-                      : () => context.push(
-                          '/camp/profile/${tale.threadOriginalAuthorId}',
+                        const PopupMenuItem(
+                          value: 'copy',
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.link_rounded),
+                            title: Text('Copy Tale link'),
+                          ),
                         ),
-                  // A thread id is not a Tale id and cannot be used by the
-                  // public reader route. Opening the current part still
-                  // resolves the complete linked thread in the reader.
-                  onSourceTap: tale.id == null
-                      ? null
-                      : () => context.push('/tale/${tale.id}'),
-                  mediaBuilder: (context, urls) =>
-                      _buildTaleGallery(context, urls),
-                ),
-              ],
-              if (tale.retellSourceId != null &&
-                  tale.retellSourceContent != null &&
-                  tale.retellSourceContent!.trim().isNotEmpty) ...[
-                const SizedBox(height: 10),
-                CampTaleReshareCard(
-                  sourceTaleId: tale.retellSourceId,
-                  sourceAuthorName: tale.retellSourceAuthorName ?? '',
-                  sourceAuthorUsername: tale.retellSourceAuthorUsername,
-                  sourceAuthorIsPlus: tale.retellSourceAuthorIsPlus,
-                  sourceAuthorIsPioneer: tale.retellSourceAuthorIsPioneer,
-                  sourceAuthorAvatarUrl: tale.retellSourceAuthorAvatarUrl,
-                  sourceText: tale.retellSourceContent!.trim(),
-                  onAuthorTap: tale.retellSourceAuthorId == null
-                      ? null
-                      : () => context.push(
-                          '/camp/profile/${tale.retellSourceAuthorId}',
-                        ),
-                  onSourceTap: () =>
-                      context.push('/tale/${tale.retellSourceId}'),
-                  sourceMediaUrls: tale.retellSourceMediaUrls,
-                  mediaBuilder: (context, urls) =>
-                      _buildTaleGallery(context, urls),
-                ),
-              ],
-              if (tale.linkUrl != null && tale.linkUrl!.isNotEmpty)
-                LinkPreviewWidget(
-                  url: tale.linkUrl!,
-                  isMe: false,
-                  title: tale.linkTitle,
-                  description: tale.linkDescription,
-                  imageUrl: tale.linkThumbnailUrl,
-                ),
-              const SizedBox(height: 12),
-              Divider(
-                height: 1,
-                color: colors.outlineVariant.withValues(alpha: .35),
-              ),
-              const SizedBox(height: 8),
-              CampTaleViewCount(count: tale.viewCount),
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                  Expanded(
-                    child: _taleAction(
-                      context,
-                      icon: tale.viewerUpvoted
-                          ? Icons.thumb_up_alt_rounded
-                          : Icons.thumb_up_alt_outlined,
-                      label: '${tale.likeCount}',
-                      tooltip: tale.viewerUpvoted
-                          ? 'Remove upvote'
-                          : 'Upvote Tale',
-                      active: tale.viewerUpvoted,
-                      onTap: tale.id == null
-                          ? null
-                          : () => _voteOnTale(
-                              tale,
-                              tale.viewerUpvoted ? 'remove_up' : 'up',
+                        if (isOwn)
+                          const PopupMenuItem(
+                            value: 'delete',
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(Icons.delete_outline_rounded),
+                              title: Text('Delete Tale'),
                             ),
-                    ),
-                  ),
-                  Expanded(
-                    child: _taleAction(
-                      context,
-                      icon: tale.viewerDownvoted
-                          ? Icons.thumb_down_alt_rounded
-                          : Icons.thumb_down_alt_outlined,
-                      label: '${tale.downvoteCount}',
-                      tooltip: tale.viewerDownvoted
-                          ? 'Remove downvote'
-                          : 'Downvote Tale',
-                      active: tale.viewerDownvoted,
-                      activeColor: colors.error,
-                      onTap: tale.id == null
-                          ? null
-                          : () => _voteOnTale(
-                              tale,
-                              tale.viewerDownvoted ? 'remove_down' : 'down',
+                          ),
+                        if (!isOwn && tale.authorId != null) ...[
+                          const PopupMenuItem(
+                            value: 'mute',
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(Icons.volume_off_outlined),
+                              title: Text('Mute this creator'),
                             ),
-                    ),
-                  ),
-                  Expanded(
-                    child: _taleAction(
-                      context,
-                      icon: Icons.repeat_rounded,
-                      label: '${tale.retellCount + tale.coTellCount}',
-                      tooltip: 'Retell or co-tell',
-                      onTap: tale.id == null
-                          ? null
-                          : () => _showTaleActions(tale),
-                    ),
-                  ),
-                  Expanded(
-                    child: _taleAction(
-                      context,
-                      icon: Icons.volunteer_activism_outlined,
-                      label: '',
-                      tooltip: 'Tip creator',
-                      onTap: () => _tipCreator(
-                        userId: tale.authorId,
-                        walletAddress: tale.authorWalletAddress,
-                        displayName: tale.authorName,
-                        avatarUrl: tale.authorAvatarUrl,
-                        metadata: {
-                          'surface': 'camp_tale',
-                          if (tale.id != null) 'taleId': tale.id,
-                        },
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: _taleAction(
-                      context,
-                      icon: Icons.ios_share_rounded,
-                      label: '',
-                      tooltip: 'Share Tale',
-                      onTap: tale.id == null
-                          ? null
-                          : () => SharePlus.instance.share(
-                              ShareParams(
-                                text:
-                                    'Read this Tale on Griot:\n${ShareLinkService.tale(tale.id!)}',
+                          ),
+                          const PopupMenuItem(
+                            value: 'block',
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(Icons.block_outlined),
+                              title: Text('Block this creator'),
+                            ),
+                          ),
+                          if (tale.id != null)
+                            const PopupMenuItem(
+                              value: 'report',
+                              child: ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(Icons.flag_outlined),
+                                title: Text('Report Tale'),
                               ),
                             ),
-                    ),
+                        ],
+                      ];
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (tale.threadCount > 1 && tale.threadParts.length > 1)
+                  _threadPreview(context, tale)
+                else ...[
+                  CampTaleText(
+                    key: ValueKey('text-${tale.id}'),
+                    text: tale.text,
+                    fontSize: 17,
+                  ),
+                  if (tale.mediaUrl != null || tale.mediaUrls.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _taleMediaGallery(context, tale),
+                  ],
+                ],
+                if (tale.retellSourceId == null &&
+                    tale.threadCount > 1 &&
+                    tale.threadPosition > 1 &&
+                    tale.threadParts.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  CampTaleReshareCard(
+                    label: 'Co-telling · Original Tale',
+                    sourceAuthorName: tale.threadOriginalAuthorName ?? '',
+                    sourceAuthorAvatarUrl: tale.threadOriginalAuthorAvatarUrl,
+                    sourceText: tale.threadParts.first,
+                    sourceMediaUrls: tale.threadPartMediaUrls.isNotEmpty
+                        ? tale.threadPartMediaUrls.first
+                        : const [],
+                    onAuthorTap: tale.threadOriginalAuthorId == null
+                        ? null
+                        : () => context.push(
+                            '/camp/profile/${tale.threadOriginalAuthorId}',
+                          ),
+                    // A thread id is not a Tale id and cannot be used by the
+                    // public reader route. Opening the current part still
+                    // resolves the complete linked thread in the reader.
+                    onSourceTap: tale.id == null
+                        ? null
+                        : () => context.push('/tale/${tale.id}'),
+                    mediaBuilder: (context, urls) =>
+                        _buildTaleGallery(context, urls),
                   ),
                 ],
-              ),
-              const SizedBox(height: 6),
-              SizedBox(
-                width: double.infinity,
-                child: _taleAction(
-                  context,
-                  icon: Icons.forum_outlined,
-                  label: '${tale.commentCount} Comments',
-                  tooltip: 'Comments',
-                  onTap: () => _showTaleComments(tale),
+                if (tale.retellSourceId != null &&
+                    tale.retellSourceContent != null &&
+                    tale.retellSourceContent!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  CampTaleReshareCard(
+                    sourceTaleId: tale.retellSourceId,
+                    sourceAuthorName: tale.retellSourceAuthorName ?? '',
+                    sourceAuthorUsername: tale.retellSourceAuthorUsername,
+                    sourceAuthorIsPlus: tale.retellSourceAuthorIsPlus,
+                    sourceAuthorIsPioneer: tale.retellSourceAuthorIsPioneer,
+                    sourceAuthorAvatarUrl: tale.retellSourceAuthorAvatarUrl,
+                    sourceText: tale.retellSourceContent!.trim(),
+                    onAuthorTap: tale.retellSourceAuthorId == null
+                        ? null
+                        : () => context.push(
+                            '/camp/profile/${tale.retellSourceAuthorId}',
+                          ),
+                    onSourceTap: () =>
+                        context.push('/tale/${tale.retellSourceId}'),
+                    sourceMediaUrls: tale.retellSourceMediaUrls,
+                    mediaBuilder: (context, urls) =>
+                        _buildTaleGallery(context, urls),
+                  ),
+                ],
+                if (tale.linkUrl != null && tale.linkUrl!.isNotEmpty)
+                  LinkPreviewWidget(
+                    url: tale.linkUrl!,
+                    isMe: false,
+                    title: tale.linkTitle,
+                    description: tale.linkDescription,
+                    imageUrl: tale.linkThumbnailUrl,
+                  ),
+                const SizedBox(height: 12),
+                Divider(
+                  height: 1,
+                  color: colors.outlineVariant.withValues(alpha: .35),
                 ),
-              ),
-            ],
+                const SizedBox(height: 8),
+                CampTaleViewCount(count: tale.viewCount),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _taleAction(
+                        context,
+                        icon: tale.viewerUpvoted
+                            ? Icons.thumb_up_alt_rounded
+                            : Icons.thumb_up_alt_outlined,
+                        label: '${tale.likeCount}',
+                        tooltip: tale.viewerUpvoted
+                            ? 'Remove upvote'
+                            : 'Upvote Tale',
+                        active: tale.viewerUpvoted,
+                        onTap: tale.id == null
+                            ? null
+                            : () => _voteOnTale(
+                                tale,
+                                tale.viewerUpvoted ? 'remove_up' : 'up',
+                              ),
+                      ),
+                    ),
+                    Expanded(
+                      child: _taleAction(
+                        context,
+                        icon: tale.viewerDownvoted
+                            ? Icons.thumb_down_alt_rounded
+                            : Icons.thumb_down_alt_outlined,
+                        label: '${tale.downvoteCount}',
+                        tooltip: tale.viewerDownvoted
+                            ? 'Remove downvote'
+                            : 'Downvote Tale',
+                        active: tale.viewerDownvoted,
+                        activeColor: colors.error,
+                        onTap: tale.id == null
+                            ? null
+                            : () => _voteOnTale(
+                                tale,
+                                tale.viewerDownvoted ? 'remove_down' : 'down',
+                              ),
+                      ),
+                    ),
+                    Expanded(
+                      child: _taleAction(
+                        context,
+                        icon: Icons.repeat_rounded,
+                        label: '${tale.retellCount + tale.coTellCount}',
+                        tooltip: 'Retell or co-tell',
+                        onTap: tale.id == null
+                            ? null
+                            : () => _showTaleActions(tale),
+                      ),
+                    ),
+                    Expanded(
+                      child: _taleAction(
+                        context,
+                        icon: Icons.volunteer_activism_outlined,
+                        label: '',
+                        tooltip: 'Tip creator',
+                        onTap: () => _tipCreator(
+                          userId: tale.authorId,
+                          walletAddress: tale.authorWalletAddress,
+                          displayName: tale.authorName,
+                          avatarUrl: tale.authorAvatarUrl,
+                          metadata: {
+                            'surface': 'camp_tale',
+                            if (tale.id != null) 'taleId': tale.id,
+                          },
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: _taleAction(
+                        context,
+                        icon: Icons.ios_share_rounded,
+                        label: '',
+                        tooltip: 'Share Tale',
+                        onTap: tale.id == null
+                            ? null
+                            : () => SharePlus.instance.share(
+                                ShareParams(
+                                  text:
+                                      'Read this Tale on Griot:\n${ShareLinkService.tale(tale.id!)}',
+                                ),
+                              ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: _taleAction(
+                    context,
+                    icon: Icons.forum_outlined,
+                    label: '${tale.commentCount} Comments',
+                    tooltip: 'Comments',
+                    onTap: () => _showTaleComments(tale),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
+  }
+
+  void _recordTaleImpression(_LocalTale tale) {
+    final id = tale.id?.trim();
+    if (id == null || id.isEmpty || _recordedTaleImpressions.contains(id)) {
+      return;
+    }
+    final viewerId = context.read<UserProvider>().user?.id;
+    if (viewerId != null && viewerId == tale.authorId) return;
+    _recordedTaleImpressions.add(id);
+    final index = _localTales.indexWhere((item) => item.id == id);
+    if (index != -1 && mounted) {
+      setState(() {
+        _localTales[index] = tale.copyWith(viewCount: tale.viewCount + 1);
+      });
+    }
+    unawaited(context.read<MessagingApiService>().markTaleViewed(id));
   }
 
   Widget _taleBadge(
@@ -3875,12 +4004,18 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
             '${result['downvoteCount'] ?? result['downvote_count'] ?? tale.downvoteCount}',
           ) ??
           tale.downvoteCount;
+      final views =
+          int.tryParse(
+            '${result['viewCount'] ?? result['view_count'] ?? tale.viewCount}',
+          ) ??
+          tale.viewCount;
       setState(() {
         final index = _localTales.indexWhere((item) => item.id == id);
         if (index == -1) return;
         _localTales[index] = optimistic.copyWith(
           likeCount: upvotes,
           downvoteCount: downvotes,
+          viewCount: views,
           viewerVote: nextVote,
           viewerUpvoted: nextUpvoted,
           viewerDownvoted: nextDownvoted,
@@ -4961,7 +5096,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
           const LinearProgressIndicator(minHeight: 2),
         ],
         const SizedBox(height: 16),
-        for (final space in visibleSpaces) _spaceCard(context, space),
+        ..._campfireSections(context, visibleSpaces),
         if (_hasMore && _searchQuery.trim().isEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),
@@ -4973,6 +5108,45 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
           ),
       ],
     );
+  }
+
+  List<Widget> _campfireSections(
+    BuildContext context,
+    List<SpaceModel> spaces,
+  ) {
+    final followed = spaces
+        .where(
+          (space) =>
+              space.hostRelationship == 'following' ||
+              space.hostRelationship == 'friends',
+        )
+        .toList(growable: false);
+    final mine = spaces
+        .where((space) => space.hostRelationship == 'mine' || space.isHost)
+        .toList(growable: false);
+    final publicSpaces = spaces
+        .where((space) => !followed.contains(space) && !mine.contains(space))
+        .toList(growable: false);
+    final widgets = <Widget>[];
+    void addSection(String title, List<SpaceModel> items) {
+      if (items.isEmpty) return;
+      if (widgets.isNotEmpty) widgets.add(const SizedBox(height: 22));
+      widgets.add(
+        Text(
+          title,
+          style: Theme.of(
+            context,
+          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
+        ),
+      );
+      widgets.add(const SizedBox(height: 10));
+      widgets.addAll(items.map((space) => _spaceCard(context, space)));
+    }
+
+    addSection('From people you follow', followed);
+    addSection('Your Campfires', mine);
+    addSection('Public Campfires', publicSpaces);
+    return widgets;
   }
 
   Future<void> _showCreateSpace() async {
@@ -5022,7 +5196,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
           '/calls/$campfireId',
           extra: {
             'type': 'space',
-            'mode': created['mode']?.toString() ?? 'voice',
+            'mode': SpaceModel.canonicalCampfireMode(created['mode']),
             'title':
                 created['title']?.toString() ?? created['name']?.toString(),
           },
@@ -5653,7 +5827,11 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
       if (!context.mounted) return;
       context.push(
         '/calls/${space.id}',
-        extra: {'type': 'space', 'mode': space.mode, 'title': space.title},
+        extra: {
+          'type': 'space',
+          'mode': SpaceModel.canonicalCampfireMode(space.mode),
+          'title': space.title,
+        },
       );
     } catch (error) {
       if (context.mounted) {
