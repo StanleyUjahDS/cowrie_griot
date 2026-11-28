@@ -3020,10 +3020,13 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
         ),
         const SizedBox(height: 8),
         CampTaleCardSurface(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          padding: const EdgeInsets.fromLTRB(10, 12, 10, 12),
           margin: EdgeInsets.zero,
           child: SizedBox(
-            height: 94,
+            // Give recommendations their own readable surface. The old
+            // single-line cards compressed the reason, profile and action
+            // into a narrow strip that was easy to miss while scrolling.
+            height: 164,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -3036,8 +3039,8 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
                   onTap: () => _openTaleAuthor(tale),
                   borderRadius: BorderRadius.circular(16),
                   child: Container(
-                    width: 188,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    width: 258,
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 9),
                     decoration: BoxDecoration(
                       color: colors.surfaceContainerHighest.withValues(
                         alpha: .3,
@@ -3047,55 +3050,87 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
                         color: colors.primary.withValues(alpha: .22),
                       ),
                     ),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        GriotAvatar(
-                          radius: 20,
-                          avatarUrl: tale.authorAvatarUrl,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
+                        Row(
+                          children: [
+                            GriotAvatar(
+                              radius: 24,
+                              avatarUrl: tale.authorAvatarUrl,
+                            ),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Text(
                                 tale.authorName,
-                                maxLines: 1,
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
                                 ),
                               ),
-                              const SizedBox(height: 3),
-                              Text(
-                                'Based on ${tale.category}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: colors.primary,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 7),
+                        Text(
+                          'Because you may like ${tale.category}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: colors.primary,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        FilledButton(
-                          onPressed: _followingSuggestions.contains(profileId)
-                              ? null
-                              : () => _followSuggestion(profileId),
-                          style: FilledButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            visualDensity: VisualDensity.compact,
-                          ),
+                        const SizedBox(height: 3),
+                        Expanded(
                           child: Text(
-                            _followingSuggestions.contains(profileId)
-                                ? 'Following…'
-                                : 'Follow',
+                            tale.text.trim().isEmpty
+                                ? 'Shares updates with the Camp community.'
+                                : tale.text.trim(),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: colors.onSurfaceVariant,
+                              fontSize: 11,
+                              height: 1.25,
+                            ),
                           ),
+                        ),
+                        Row(
+                          children: [
+                            Text(
+                              '${tale.likeCount} likes · ${tale.commentCount} comments',
+                              style: TextStyle(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 10,
+                              ),
+                            ),
+                            const Spacer(),
+                            FilledButton(
+                              onPressed:
+                                  _followingSuggestions.contains(profileId)
+                                  ? null
+                                  : () => _followSuggestion(profileId),
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              child: Text(
+                                _followingSuggestions.contains(profileId)
+                                    ? 'Following…'
+                                    : 'Follow',
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
