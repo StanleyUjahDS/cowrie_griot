@@ -264,7 +264,6 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
             _videoReady = false;
             _videoError = 'This video could not be loaded.';
           });
-          _startProgress(const Duration(seconds: 5));
         }
       }
     } else if (story.contentType?.toLowerCase().startsWith('audio/') == true &&
@@ -295,11 +294,13 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
       } catch (_) {
         if (mounted && identical(_audio, player)) {
           setState(() => _audioReady = false);
-          _startProgress(const Duration(seconds: 5));
         }
       }
     } else {
-      _startProgress(const Duration(seconds: 5));
+      // Text statuses can advance immediately. Media statuses start their
+      // timer only after a frame/audio source is actually ready; otherwise a
+      // slow or failed load would look blank and pop back to the profile.
+      if (mediaUrl == null) _startProgress(const Duration(seconds: 5));
       if (mounted) setState(() {});
     }
   }
@@ -884,8 +885,8 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
         ),
       );
     }
-    if (story.contentType?.startsWith('audio/') == true &&
-        story.mediaUrl != null) {
+    if (story.contentType?.toLowerCase().startsWith('audio/') == true &&
+        _mediaUrl(story) != null) {
       return ColoredBox(
         color: style.background,
         child: Stack(
@@ -931,7 +932,8 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
         ),
       );
     }
-    if (story.mediaUrl != null) {
+    final imageUrl = _mediaUrl(story);
+    if (imageUrl != null) {
       return Stack(
         fit: StackFit.expand,
         children: [
@@ -939,9 +941,28 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
             child: Padding(
               padding: EdgeInsets.only(bottom: story.isOwn ? 0 : 106),
               child: CachedNetworkImage(
-                imageUrl: story.mediaUrl!,
+                imageUrl: imageUrl,
                 fit: BoxFit.contain,
                 width: double.infinity,
+                imageBuilder: (_, imageProvider) {
+                  // Start the timer only after the first image frame is
+                  // available, so a slow media request cannot dismiss the
+                  // viewer while it is still showing a loader.
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && _story.id == story.id && _progress == null) {
+                      _startProgress(const Duration(seconds: 5));
+                    }
+                  });
+                  return DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: style.background,
+                      image: DecorationImage(
+                        image: imageProvider,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  );
+                },
                 placeholder: (_, _) => ColoredBox(
                   color: style.background,
                   child: Center(
