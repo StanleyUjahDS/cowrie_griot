@@ -395,7 +395,11 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
                       MaterialPageRoute(
                         builder: (_) => StatusViewerScreen(
                           stories: statuses,
-                          initialIndex: index,
+                          // The first list item is the Camp Status rail;
+                          // status cards start at index 1 in this list.
+                          // Passing `index` here skipped the first status
+                          // and opened an empty viewer after posting one.
+                          initialIndex: index - 1,
                           provider: provider,
                         ),
                       ),
