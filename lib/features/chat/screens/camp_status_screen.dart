@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import '../../../core/services/notification_service.dart';
 import '../../../core/ui/widgets/griot_avatar.dart';
+import '../../../core/network/api_config.dart';
 import '../models/story_model.dart';
 import '../providers/stories_provider.dart';
 import '../services/media_api_service.dart';
@@ -390,36 +391,46 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
                 }
                 final story = statuses[index - 1];
                 final style = StoryStyle.forTheme(context, story.styleKey);
+                final mediaUrl = _absoluteMediaUrl(story.mediaUrl);
                 final hasImage =
-                    story.mediaUrl != null &&
-                    story.contentType?.startsWith('image/') == true;
+                    mediaUrl != null &&
+                    story.contentType?.toLowerCase().startsWith('image/') ==
+                        true;
                 final hasVideo =
-                    story.mediaUrl != null &&
-                    story.contentType?.startsWith('video/') == true;
+                    mediaUrl != null &&
+                    story.contentType?.toLowerCase().startsWith('video/') ==
+                        true;
                 return Card(
                   clipBehavior: Clip.antiAlias,
                   elevation: 3,
                   child: InkWell(
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => StatusViewerScreen(
-                          stories: statuses,
-                          // The first list item is the Camp Status rail;
-                          // status cards start at index 1 in this list.
-                          // Passing `index` here skipped the first status
-                          // and opened an empty viewer after posting one.
-                          initialIndex: index - 1,
-                          provider: provider,
+                    onTap: () {
+                      // A card represents one person's status sequence. Do
+                      // not place every Camp status in the same viewer or a
+                      // tap can jump to another person's update.
+                      final group = statuses
+                          .where((item) => item.userId == story.userId)
+                          .toList(growable: false);
+                      final initial = group.indexWhere(
+                        (item) => item.id == story.id,
+                      );
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => StatusViewerScreen(
+                            stories: group,
+                            initialIndex: initial < 0 ? 0 : initial,
+                            provider: provider,
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                     child: Container(
                       constraints: const BoxConstraints(minHeight: 150),
                       decoration: BoxDecoration(
                         color: hasImage ? null : style.background,
                         image: hasImage
                             ? DecorationImage(
-                                image: NetworkImage(story.mediaUrl!),
+                                image: NetworkImage(mediaUrl),
                                 fit: BoxFit.cover,
                               )
                             : null,
@@ -520,6 +531,19 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
     final remaining = expiry.difference(DateTime.now());
     if (remaining.inHours > 0) return '${remaining.inHours}h left';
     return '${remaining.inMinutes.clamp(1, 59)}m left';
+  }
+
+  String? _absoluteMediaUrl(String? value) {
+    final raw = value?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    final parsed = Uri.tryParse(raw);
+    if (parsed != null && parsed.hasScheme && parsed.host.isNotEmpty) {
+      return raw;
+    }
+    final base = Uri.tryParse(ApiConfig.baseUrl);
+    if (base == null || base.host.isEmpty) return raw;
+    final path = raw.startsWith('/') ? raw : '/$raw';
+    return '${base.scheme}://${base.host}${base.hasPort ? ':${base.port}' : ''}$path';
   }
 }
 
