@@ -19,7 +19,12 @@ class StoriesApiService {
     // Production has returned both `{data: [...]}` and `{data: {stories: [...]}}`
     // over the lifetime of the endpoint. Accept both so a successful response
     // cannot silently become an empty Camp Status rail.
-    dynamic data = response is Map ? response['data'] : response;
+    dynamic data = response is Map
+        ? (response['data'] ??
+              response['stories'] ??
+              response['statuses'] ??
+              response['items'])
+        : response;
     if (data is Map) {
       data = data['stories'] ?? data['statuses'] ?? data['items'];
     }
