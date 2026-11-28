@@ -1,0 +1,667 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:image_cropper/image_cropper.dart';
+import 'package:provider/provider.dart';
+import 'package:video_player/video_player.dart';
+
+import '../../../core/services/notification_service.dart';
+import '../../../core/ui/widgets/griot_avatar.dart';
+import '../models/story_model.dart';
+import '../providers/stories_provider.dart';
+import '../services/media_api_service.dart';
+import '../../users/providers/user_provider.dart';
+import 'status_viewer_screen.dart';
+import '../widgets/status_video_editor.dart';
+
+/// Camp-scoped status updates. They use the existing 24-hour status engine,
+/// but stay separate from personal Messenger statuses.
+class CampStatusScreen extends StatefulWidget {
+  const CampStatusScreen({super.key});
+
+  @override
+  State<CampStatusScreen> createState() => _CampStatusScreenState();
+}
+
+class _CampStatusScreenState extends State<CampStatusScreen> {
+  final _text = TextEditingController();
+  final _picker = ImagePicker();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => context.read<StoriesProvider>().load(scope: 'camp'),
+    );
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _postText() async {
+    _text.clear();
+    final value = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(
+          left: 18,
+          right: 18,
+          top: 8,
+          bottom: MediaQuery.viewInsetsOf(sheetContext).bottom + 22,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Write a Camp Status',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.pop(sheetContext),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+            TextField(
+              controller: _text,
+              autofocus: true,
+              maxLines: 5,
+              maxLength: Story.maxTextLength,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(
+                hintText: 'Share an update with Camp…',
+                filled: true,
+                fillColor: Theme.of(
+                  sheetContext,
+                ).colorScheme.surfaceContainerLow,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(sheetContext, _text.text.trim()),
+              icon: const Icon(Icons.publish_rounded),
+              label: const Text('Post to Camp Status'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || value == null || value.isEmpty) return;
+    try {
+      await context.read<StoriesProvider>().createText(value, scope: 'camp');
+    } catch (error) {
+      if (mounted) {
+        NotificationService.showError(context, 'Could not post status: $error');
+      }
+    }
+  }
+
+  Future<void> _postPhoto() async {
+    final picked = await _picker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 92,
+      maxWidth: 2400,
+    );
+    if (picked == null || !mounted) return;
+    final cropped = await ImageCropper().cropImage(
+      sourcePath: picked.path,
+      compressFormat: ImageCompressFormat.jpg,
+      compressQuality: 92,
+      uiSettings: [
+        AndroidUiSettings(
+          toolbarTitle: 'Edit Camp Status photo',
+          lockAspectRatio: false,
+        ),
+        IOSUiSettings(title: 'Edit Camp Status photo'),
+      ],
+    );
+    if (!mounted || cropped == null) return;
+    await _reviewAndPostMedia(cropped.path, isVideo: false);
+  }
+
+  Future<void> _postVideo() async {
+    final picked = await _picker.pickVideo(source: ImageSource.gallery);
+    if (picked == null || !mounted) return;
+    final edited = await StatusVideoEditor.show(context, File(picked.path));
+    if (!mounted || edited == null || edited.isEmpty) return;
+    await _reviewAndPostMedia(edited, isVideo: true);
+  }
+
+  Future<void> _reviewAndPostMedia(String path, {required bool isVideo}) async {
+    final caption = TextEditingController();
+    VideoPlayerController? video;
+    if (isVideo) {
+      video = VideoPlayerController.file(File(path));
+      try {
+        await video.initialize();
+        await video.setLooping(true);
+        await video.play();
+      } catch (_) {
+        await video.dispose();
+        if (mounted) {
+          NotificationService.showError(
+            context,
+            'This video could not be previewed.',
+          );
+        }
+        return;
+      }
+    }
+    if (!mounted) {
+      await video?.dispose();
+      return;
+    }
+    final value = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                isVideo
+                    ? 'Preview Camp Status video'
+                    : 'Preview Camp Status photo',
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(18),
+                child: isVideo
+                    ? AspectRatio(
+                        aspectRatio: video!.value.aspectRatio,
+                        child: VideoPlayer(video),
+                      )
+                    : Image.file(File(path), height: 280, fit: BoxFit.cover),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: caption,
+                maxLength: Story.maxCaptionLength,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Add a caption (optional)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                onPressed: () =>
+                    Navigator.pop(sheetContext, caption.text.trim()),
+                icon: const Icon(Icons.publish_rounded),
+                label: const Text('Post to Camp Status'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    caption.dispose();
+    if (video != null) await video.dispose();
+    if (!mounted || value == null) return;
+    try {
+      await context.read<StoriesProvider>().createMedia(
+        path,
+        context.read<MediaApiService>(),
+        caption: value.isEmpty ? null : value,
+        scope: 'camp',
+      );
+    } catch (error) {
+      if (mounted) {
+        NotificationService.showError(
+          context,
+          'Could not post Camp Status: $error',
+        );
+      }
+    }
+  }
+
+  Future<void> _chooseCreate() async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.edit_rounded),
+              title: const Text('Write a status'),
+              onTap: () => Navigator.pop(sheetContext, 'text'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_outlined),
+              title: const Text('Add a photo'),
+              onTap: () => Navigator.pop(sheetContext, 'photo'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.videocam_outlined),
+              title: const Text('Add a video'),
+              subtitle: const Text('Camp Status supports short video clips'),
+              onTap: () => Navigator.pop(sheetContext, 'video'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'photo') {
+      await _postPhoto();
+    } else if (choice == 'video') {
+      await _postVideo();
+    } else if (choice == 'text') {
+      await _postText();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Camp Status')),
+      body: Consumer<StoriesProvider>(
+        builder: (context, provider, _) {
+          final statuses = provider.campStories;
+          if (provider.campLoading && statuses.isEmpty) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final own = statuses
+              .where((story) => story.isOwn)
+              .toList(growable: false);
+          final representatives = <String, Story>{};
+          for (final story in statuses) {
+            if (story.isOwn) continue;
+            final previous = representatives[story.userId];
+            if (previous == null ||
+                story.createdAt.isAfter(previous.createdAt)) {
+              representatives[story.userId] = story;
+            }
+          }
+          final railStories = representatives.values.toList()
+            ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          return RefreshIndicator(
+            onRefresh: () => provider.load(scope: 'camp', forceRefresh: true),
+            child: ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+              itemCount: statuses.isEmpty ? 2 : statuses.length + 1,
+              separatorBuilder: (_, _) => const SizedBox(height: 12),
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return CampStatusRail(
+                    own: own,
+                    stories: railStories,
+                    // Prefer the avatar returned with the user's Camp Status
+                    // from the backend; fall back to the hydrated profile
+                    // only before the first status has been created.
+                    ownAvatarUrl: own.isNotEmpty
+                        ? own.last.avatarUrl
+                        : context.read<UserProvider>().user?.avatarUrl,
+                    onAdd: _chooseCreate,
+                    onOpen: (story) {
+                      final group = statuses
+                          .where((item) => item.userId == story.userId)
+                          .toList(growable: false);
+                      final initial = group.indexWhere(
+                        (item) => item.id == story.id,
+                      );
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => StatusViewerScreen(
+                            stories: group,
+                            initialIndex: initial < 0 ? 0 : initial,
+                            provider: provider,
+                          ),
+                        ),
+                      );
+                    },
+                    onOpenOwn: own.isEmpty
+                        ? _chooseCreate
+                        : () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => StatusViewerScreen(
+                                  stories: own,
+                                  initialIndex: own.length - 1,
+                                  provider: provider,
+                                ),
+                              ),
+                            );
+                          },
+                  );
+                }
+                if (statuses.isEmpty) {
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 18, 12, 24),
+                    child: Column(
+                      children: [
+                        Icon(
+                          Icons.auto_awesome_outlined,
+                          size: 44,
+                          color: colors.primary,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'No Camp Status yet',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Share text, a photo, or a video. Camp Status disappears after 24 hours.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                final story = statuses[index - 1];
+                final style = StoryStyle.forTheme(context, story.styleKey);
+                final hasImage =
+                    story.mediaUrl != null &&
+                    story.contentType?.startsWith('image/') == true;
+                final hasVideo =
+                    story.mediaUrl != null &&
+                    story.contentType?.startsWith('video/') == true;
+                return Card(
+                  clipBehavior: Clip.antiAlias,
+                  elevation: 3,
+                  child: InkWell(
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => StatusViewerScreen(
+                          stories: statuses,
+                          initialIndex: index,
+                          provider: provider,
+                        ),
+                      ),
+                    ),
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 150),
+                      decoration: BoxDecoration(
+                        color: hasImage ? null : style.background,
+                        image: hasImage
+                            ? DecorationImage(
+                                image: NetworkImage(story.mediaUrl!),
+                                fit: BoxFit.cover,
+                              )
+                            : null,
+                      ),
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              GriotAvatar(
+                                avatarUrl: story.avatarUrl,
+                                radius: 18,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      story.displayName,
+                                      style: TextStyle(
+                                        color: hasImage
+                                            ? Colors.white
+                                            : style.foreground,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    if (story.username != null &&
+                                        story.username!.trim().isNotEmpty)
+                                      Text(
+                                        story.username!.startsWith('@')
+                                            ? story.username!
+                                            : '@${story.username}',
+                                        style: TextStyle(
+                                          color: hasImage
+                                              ? Colors.white70
+                                              : style.foreground.withValues(
+                                                  alpha: .72,
+                                                ),
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              Text(
+                                _timeLeft(story.expiresAt),
+                                style: TextStyle(
+                                  color: hasImage
+                                      ? Colors.white70
+                                      : style.foreground.withValues(alpha: .75),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (story.text?.isNotEmpty == true) ...[
+                            const Spacer(),
+                            Text(
+                              story.text!,
+                              style: TextStyle(
+                                color: hasImage
+                                    ? Colors.white
+                                    : style.foreground,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                          if (hasVideo) ...[
+                            const Spacer(),
+                            Icon(
+                              Icons.play_circle_fill_rounded,
+                              size: 42,
+                              color: style.foreground,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Video status · Tap to play',
+                              style: TextStyle(color: style.foreground),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  String _timeLeft(DateTime expiry) {
+    final remaining = expiry.difference(DateTime.now());
+    if (remaining.inHours > 0) return '${remaining.inHours}h left';
+    return '${remaining.inMinutes.clamp(1, 59)}m left';
+  }
+}
+
+/// Compact Camp Status rail shared by the Camp home and the full status page.
+class CampStatusRail extends StatelessWidget {
+  final List<Story> own;
+  final List<Story> stories;
+  final String? ownAvatarUrl;
+  final VoidCallback onAdd;
+  final VoidCallback onOpenOwn;
+  final ValueChanged<Story> onOpen;
+
+  const CampStatusRail({
+    super.key,
+    required this.own,
+    required this.stories,
+    this.ownAvatarUrl,
+    required this.onAdd,
+    required this.onOpenOwn,
+    required this.onOpen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              'Camp Status',
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
+            ),
+            const Spacer(),
+            Text(
+              '24 hours',
+              style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 104,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              _CampStatusRailTile(
+                label: own.isEmpty ? 'Your status' : 'Your update',
+                avatarUrl: ownAvatarUrl,
+                isOwn: true,
+                hasUnviewed: false,
+                onTap: own.isEmpty ? onAdd : onOpenOwn,
+                onAdd: onAdd,
+              ),
+              ...stories.map(
+                (story) => _CampStatusRailTile(
+                  label: story.displayName,
+                  avatarUrl: story.avatarUrl,
+                  isOwn: false,
+                  hasUnviewed: !story.viewed,
+                  onTap: () => onOpen(story),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CampStatusRailTile extends StatelessWidget {
+  final String label;
+  final String? avatarUrl;
+  final bool isOwn;
+  final bool hasUnviewed;
+  final VoidCallback onTap;
+  final VoidCallback? onAdd;
+
+  const _CampStatusRailTile({
+    required this.label,
+    required this.avatarUrl,
+    required this.isOwn,
+    required this.hasUnviewed,
+    required this.onTap,
+    this.onAdd,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: 78,
+      child: Padding(
+        padding: const EdgeInsets.only(right: 10),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(16),
+          child: Column(
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: hasUnviewed || isOwn
+                            ? colors.primary
+                            : colors.outlineVariant,
+                        width: 2.5,
+                      ),
+                    ),
+                    child: GriotAvatar(avatarUrl: avatarUrl, radius: 29),
+                  ),
+                  if (isOwn)
+                    Positioned(
+                      right: -1,
+                      bottom: -1,
+                      child: Container(
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          color: colors.primary,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: colors.surface, width: 2),
+                        ),
+                        child: Icon(
+                          Icons.add_rounded,
+                          size: 15,
+                          color: colors.onPrimary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
