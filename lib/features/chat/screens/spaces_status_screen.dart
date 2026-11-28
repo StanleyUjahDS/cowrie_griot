@@ -33,6 +33,7 @@ import '../services/active_call_controller.dart';
 import '../widgets/chatting/link_preview_widget.dart';
 import '../widgets/camp_tip_sheet.dart';
 import '../widgets/camp_tale_components.dart';
+import '../widgets/camp_card_shimmer.dart';
 import '../widgets/camp_tale_media_gallery.dart';
 import '../widgets/chatting/report_content_sheet.dart';
 import 'camp_status_screen.dart';
@@ -1889,8 +1890,8 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
           _searchLanding(context)
         else if (_searchLoading)
           const Padding(
-            padding: EdgeInsets.all(28),
-            child: Center(child: CircularProgressIndicator()),
+            padding: EdgeInsets.only(top: 8),
+            child: _CampLoadingSkeleton(tale: true),
           )
         else if (hasQuery && total == 0)
           _emptyState(
@@ -2009,8 +2010,8 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
               child: Center(
                 child: _searchLoadingMore
                     ? const Padding(
-                        padding: EdgeInsets.all(10),
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        padding: EdgeInsets.only(top: 8),
+                        child: CampCardShimmer(tale: true, count: 1),
                       )
                     : OutlinedButton.icon(
                         onPressed: _loadMoreCampSearch,
@@ -2879,13 +2880,8 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
             ],
           if (_loadingMoreTales)
             const Padding(
-              padding: EdgeInsets.symmetric(vertical: 18),
-              child: Center(
-                child: SizedBox.square(
-                  dimension: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2.4),
-                ),
-              ),
+              padding: EdgeInsets.fromLTRB(12, 8, 12, 18),
+              child: CampCardShimmer(tale: true, count: 1),
             ),
         ],
       ),

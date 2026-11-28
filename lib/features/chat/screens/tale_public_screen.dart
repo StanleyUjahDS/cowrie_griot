@@ -19,6 +19,7 @@ import '../widgets/camp_tip_sheet.dart';
 import '../widgets/camp_tale_components.dart';
 import '../widgets/camp_tale_media_gallery.dart';
 import '../widgets/camp_card_shimmer.dart';
+import '../widgets/chat_loading.dart';
 import '../widgets/chatting/link_preview_widget.dart';
 import '../widgets/chatting/report_content_sheet.dart';
 import '../../../core/services/notification_service.dart';
@@ -439,8 +440,8 @@ class _TalePublicScreenState extends State<TalePublicScreen>
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const Padding(
-            padding: EdgeInsets.all(20),
-            child: Center(child: CircularProgressIndicator()),
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: ChannelCommentsLoading(count: 3),
           );
         }
         if (snapshot.hasError) {
