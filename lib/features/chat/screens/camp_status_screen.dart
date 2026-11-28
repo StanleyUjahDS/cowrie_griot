@@ -425,7 +425,10 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
                       );
                     },
                     child: Container(
-                      constraints: const BoxConstraints(minHeight: 150),
+                      // This card lives inside a ListView. Give the content a
+                      // real vertical bound so Spacer/media previews cannot
+                      // receive infinite height and break the viewport.
+                      height: 180,
                       decoration: BoxDecoration(
                         color: hasImage ? null : style.background,
                         image: hasImage
