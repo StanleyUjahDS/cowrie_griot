@@ -363,8 +363,9 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                                   tooltip: 'Part actions',
                                   padding: EdgeInsets.zero,
                                   onSelected: (value) {
-                                    if (value == 'retell') _retell(item);
-                                    if (value == 'cotell') _coTell(item);
+                                    if (value == 'retell_options') {
+                                      _showRetellOptions(item);
+                                    }
                                     if (value == 'tip') {
                                       _tipTaleCreator(item);
                                     }
@@ -379,21 +380,13 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                                   },
                                   itemBuilder: (_) => const [
                                     PopupMenuItem(
-                                      value: 'retell',
+                                      value: 'retell_options',
                                       child: ListTile(
                                         contentPadding: EdgeInsets.zero,
                                         leading: Icon(Icons.repeat_rounded),
-                                        title: Text('Retell this part'),
-                                      ),
-                                    ),
-                                    PopupMenuItem(
-                                      value: 'cotell',
-                                      child: ListTile(
-                                        contentPadding: EdgeInsets.zero,
-                                        leading: Icon(
-                                          Icons.account_tree_outlined,
+                                        title: Text(
+                                          'Retell / Co-tell this part',
                                         ),
-                                        title: Text('Co-tell this part'),
                                       ),
                                     ),
                                     PopupMenuItem(
@@ -805,10 +798,8 @@ class _TalePublicScreenState extends State<TalePublicScreen>
             _replyToAuthor = author;
           });
           _commentFocusNode.requestFocus();
-        } else if (value == 'retell') {
-          _retellComment(comment, author);
-        } else if (value == 'cotell') {
-          _coTellComment(comment, author);
+        } else if (value == 'retell_options') {
+          _showCommentRetellOptions(comment, author);
         } else if (value == 'report') {
           ReportContentSheet.show(
             context: context,
@@ -830,19 +821,11 @@ class _TalePublicScreenState extends State<TalePublicScreen>
           ),
         ),
         const PopupMenuItem(
-          value: 'retell',
+          value: 'retell_options',
           child: ListTile(
             contentPadding: EdgeInsets.zero,
             leading: Icon(Icons.repeat_rounded),
-            title: Text('Retell this comment'),
-          ),
-        ),
-        const PopupMenuItem(
-          value: 'cotell',
-          child: ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.link_rounded),
-            title: Text('Co-tell this comment'),
+            title: Text('Retell / Co-tell this comment'),
           ),
         ),
         if (!canDelete)
@@ -1015,20 +998,13 @@ class _TalePublicScreenState extends State<TalePublicScreen>
           child: CampTaleActionButton(
             icon: Icons.repeat_rounded,
             label: 'Retell',
-            tooltip: 'Retell comment',
+            tooltip: 'Retell or co-tell comment',
             onTap: id.isEmpty
                 ? null
-                : () => _retellComment(comment, _commentAuthor(comment)),
-          ),
-        ),
-        Expanded(
-          child: CampTaleActionButton(
-            icon: Icons.account_tree_rounded,
-            label: 'Co-tell',
-            tooltip: 'Co-tell with your own text',
-            onTap: id.isEmpty
-                ? null
-                : () => _coTellComment(comment, _commentAuthor(comment)),
+                : () => _showCommentRetellOptions(
+                    comment,
+                    _commentAuthor(comment),
+                  ),
           ),
         ),
       ],
@@ -1618,10 +1594,8 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                                     switch (value) {
                                       case 'bookmark':
                                         _toggleBookmark(tale);
-                                      case 'retell':
-                                        _retell(tale);
-                                      case 'cotell':
-                                        _coTell(tale);
+                                      case 'retell_options':
+                                        _showRetellOptions(tale);
                                       case 'continue':
                                         _continueTale(tale);
                                       case 'tip':
@@ -1660,22 +1634,13 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                                       ),
                                     ),
                                     PopupMenuItem(
-                                      value: 'retell',
+                                      value: 'retell_options',
                                       child: ListTile(
                                         contentPadding: EdgeInsets.zero,
                                         leading: Icon(Icons.repeat_rounded),
-                                        title: Text('Retell ($retellCount)'),
-                                      ),
-                                    ),
-                                    PopupMenuItem(
-                                      value: 'cotell',
-                                      enabled: _threadId(tale) != null,
-                                      child: ListTile(
-                                        contentPadding: EdgeInsets.zero,
-                                        leading: Icon(
-                                          Icons.account_tree_rounded,
+                                        title: Text(
+                                          'Retell / Co-tell ($retellCount)',
                                         ),
-                                        title: Text('Co-tell ($coTellCount)'),
                                       ),
                                     ),
                                     PopupMenuItem(
@@ -1836,18 +1801,11 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                                           ),
                                           countAction(
                                             icon: Icons.repeat_rounded,
-                                            tooltip: 'Retell Tale',
-                                            count: '$retellCount',
-                                            onPressed: () => _retell(tale),
-                                          ),
-                                          countAction(
-                                            icon: Icons.account_tree_rounded,
-                                            tooltip:
-                                                'Co-tell with your own text',
-                                            count: '$coTellCount',
-                                            onPressed: _threadId(tale) == null
-                                                ? null
-                                                : () => _coTell(tale),
+                                            tooltip: 'Retell or co-tell Tale',
+                                            count:
+                                                '${retellCount + coTellCount}',
+                                            onPressed: () =>
+                                                _showRetellOptions(tale),
                                           ),
                                           countAction(
                                             icon: Icons
@@ -2499,29 +2457,116 @@ class _TalePublicScreenState extends State<TalePublicScreen>
     return urls;
   }
 
+  Future<void> _showRetellOptions(Map<String, dynamic> tale) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.repeat_rounded),
+              title: const Text('Retell'),
+              subtitle: const Text('Publish the same Tale to your feed'),
+              onTap: () => Navigator.pop(sheetContext, 'retell'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.account_tree_outlined),
+              title: const Text('Co-tell'),
+              subtitle: const Text(
+                'Add your own perspective before publishing',
+              ),
+              enabled: _threadId(tale) != null,
+              onTap: () => Navigator.pop(sheetContext, 'cotell'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'retell') {
+      await _retell(tale);
+    } else {
+      await _coTell(tale);
+    }
+  }
+
+  Future<void> _showCommentRetellOptions(
+    Map<String, dynamic> comment,
+    String author,
+  ) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.repeat_rounded),
+              title: const Text('Retell comment'),
+              subtitle: const Text('Publish this comment as a Tale'),
+              onTap: () => Navigator.pop(sheetContext, 'retell'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.account_tree_outlined),
+              title: const Text('Co-tell comment'),
+              subtitle: const Text('Add your own text before publishing'),
+              onTap: () => Navigator.pop(sheetContext, 'cotell'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'retell') {
+      await _retellComment(comment, author);
+    } else {
+      await _coTellComment(comment, author);
+    }
+  }
+
   Future<void> _retell(Map<String, dynamic> tale) async {
     final taleId = tale['id']?.toString();
     if (taleId == null || taleId.isEmpty) return;
-    await context.push(
-      '/campfires/tales/create',
-      extra: {
-        'initialReferenceText': '${tale['content'] ?? tale['text'] ?? ''}'
-            .trim(),
-        'initialReferenceLabel':
-            'Retelling · ${tale['author']?['displayName'] ?? 'another creator'}',
-        'initialReferenceMediaUrls': [
-          if (_mediaUrls(tale).isNotEmpty) ..._mediaUrls(tale),
-        ],
-        'composerTitle': 'Retell this Tale',
-        'initialRetellOfTaleId': taleId,
-      },
-    );
-    if (mounted) {
-      setState(() {
-        _taleFuture = context.read<MessagingApiService>().getTale(
-          widget.taleId,
+    final content = '${tale['content'] ?? tale['text'] ?? ''}'.trim();
+    if (content.isEmpty) return;
+    try {
+      await context.read<MessagingApiService>().publishTale(
+        category: '${tale['category'] ?? 'Personal'}',
+        content: content,
+        visibility: '${tale['visibility'] ?? 'public'}',
+        mediaUrls: _mediaUrls(tale).isEmpty ? null : _mediaUrls(tale),
+        mediaType:
+            tale['mediaType']?.toString() ?? tale['media_type']?.toString(),
+        linkUrl: _linkUrl(tale),
+        linkTitle: _linkMetadataValue(tale, const ['linkTitle', 'link_title']),
+        linkDescription: _linkMetadataValue(tale, const [
+          'linkDescription',
+          'link_description',
+        ]),
+        linkThumbnailUrl: _linkMetadataValue(tale, const [
+          'linkThumbnailUrl',
+          'link_thumbnail_url',
+        ]),
+        retellOfTaleId: taleId,
+      );
+      if (mounted) {
+        NotificationService.showSuccess(context, 'Tale retold');
+        setState(() {
+          _taleFuture = context.read<MessagingApiService>().getTale(
+            widget.taleId,
+          );
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        NotificationService.showError(
+          context,
+          'Could not retell this Tale: $error',
         );
-      });
+      }
     }
   }
 
