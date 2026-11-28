@@ -59,10 +59,12 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
   @override
   void initState() {
     super.initState();
-    _index = widget.initialIndex.clamp(0, widget.stories.length - 1);
+    _index = widget.stories.isEmpty
+        ? 0
+        : widget.initialIndex.clamp(0, widget.stories.length - 1);
     _pages = PageController(initialPage: _index);
     _replyFocusNode.addListener(_handleReplyFocusChanged);
-    _loadCurrent();
+    if (widget.stories.isNotEmpty) _loadCurrent();
   }
 
   @override
@@ -494,6 +496,12 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (widget.stories.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Camp Status')),
+        body: const Center(child: Text('This status is no longer available.')),
+      );
+    }
     final story = _story;
     final colors = Theme.of(context).colorScheme;
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
