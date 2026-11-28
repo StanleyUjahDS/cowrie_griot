@@ -622,15 +622,26 @@ class MessagingApiService {
 
   Future<Map<String, dynamic>> createTaleComment(
     String taleId, {
-    required String content,
+    String? content,
     String? parentCommentId,
+    String? mediaUrl,
+    String? mediaType,
+    String? linkUrl,
+    String? linkTitle,
+    String? linkThumbnailUrl,
   }) async {
     final response = await _apiClient.post(
       ApiConfig.messagingTaleComments(taleId),
       body: {
-        'content': content,
+        if (content != null && content.trim().isNotEmpty) 'content': content,
         if (parentCommentId != null && parentCommentId.isNotEmpty)
           'parentCommentId': parentCommentId,
+        if (mediaUrl != null && mediaUrl.isNotEmpty) 'mediaUrl': mediaUrl,
+        if (mediaType != null && mediaType.isNotEmpty) 'mediaType': mediaType,
+        if (linkUrl != null && linkUrl.isNotEmpty) 'linkUrl': linkUrl,
+        if (linkTitle != null && linkTitle.isNotEmpty) 'linkTitle': linkTitle,
+        if (linkThumbnailUrl != null && linkThumbnailUrl.isNotEmpty)
+          'linkThumbnailUrl': linkThumbnailUrl,
       },
     );
     final data = _getData(response);

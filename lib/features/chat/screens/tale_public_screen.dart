@@ -6,12 +6,14 @@ import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../core/ui/scaffolds/gradient_scaffold.dart';
 import '../../../core/ui/widgets/griot_branded_container.dart';
 import '../../../core/ui/widgets/griot_feed_media.dart';
 import '../../../core/network/api_config.dart';
 import '../services/messaging_api_service.dart';
+import '../services/media_api_service.dart';
 import '../models/chat_user.dart';
 import '../widgets/camp_tip_sheet.dart';
 import '../widgets/camp_tale_components.dart';
@@ -51,6 +53,10 @@ class _TalePublicScreenState extends State<TalePublicScreen>
   String? _commentTargetThreadId;
   String _commentTargetLabel = 'this Tale';
   bool _postingComment = false;
+  bool _uploadingCommentMedia = false;
+  String? _commentMediaUrl;
+  String? _commentMediaType;
+  final ImagePicker _commentPicker = ImagePicker();
   bool _threadExpanded = false;
   int? _viewerVote;
   bool? _viewerUpvoted;
@@ -763,6 +769,21 @@ class _TalePublicScreenState extends State<TalePublicScreen>
             key: ValueKey('comment-text-$commentId'),
             text: '${comment['content'] ?? ''}',
           ),
+          if (_commentMediaUrlFor(comment) != null) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 180,
+              width: double.infinity,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: GriotFeedMedia(
+                  url: _commentMediaUrlFor(comment)!,
+                  fit: BoxFit.contain,
+                  backgroundColor: colors.surfaceContainerHighest,
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           Divider(
             height: 1,
@@ -1126,6 +1147,16 @@ class _TalePublicScreenState extends State<TalePublicScreen>
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
+              IconButton(
+                tooltip: 'Add an image',
+                onPressed: _uploadingCommentMedia ? null : _pickCommentImage,
+                icon: _uploadingCommentMedia
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.photo_outlined),
+              ),
               Expanded(
                 child: TextField(
                   controller: _commentController,
@@ -1178,26 +1209,82 @@ class _TalePublicScreenState extends State<TalePublicScreen>
               ),
             ],
           ),
+          if (_commentMediaUrl != null) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Chip(
+                avatar: const Icon(Icons.image_outlined, size: 17),
+                label: const Text('Image attached'),
+                onDeleted: () => setState(() {
+                  _commentMediaUrl = null;
+                  _commentMediaType = null;
+                }),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 
+  String? _commentMediaUrlFor(Map<String, dynamic> comment) {
+    return _mediaValueUrl(comment['mediaUrl'] ?? comment['media_url']);
+  }
+
+  Future<void> _pickCommentImage() async {
+    final picked = await _commentPicker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 92,
+      maxWidth: 2400,
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _uploadingCommentMedia = true);
+    try {
+      final uploaded = await context.read<MediaApiService>().uploadMedia(
+        picked.path,
+        optimizeImages: true,
+      );
+      if (mounted) {
+        setState(() {
+          _commentMediaUrl = uploaded['mediaUrl']?.toString();
+          _commentMediaType =
+              uploaded['contentType']?.toString() ?? 'image/jpeg';
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        NotificationService.showError(
+          context,
+          'Could not attach image: $error',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _uploadingCommentMedia = false);
+    }
+  }
+
   Future<void> _postComment() async {
     final content = _commentController.text.trim();
-    if (content.isEmpty || _postingComment) return;
+    if ((content.isEmpty && _commentMediaUrl == null) || _postingComment) {
+      return;
+    }
     setState(() => _postingComment = true);
     try {
       await context.read<MessagingApiService>().createTaleComment(
         _commentTargetTaleId,
-        content: content,
+        content: content.isEmpty ? null : content,
         parentCommentId: _replyToCommentId,
+        mediaUrl: _commentMediaUrl,
+        mediaType: _commentMediaType,
       );
       _commentController.clear();
       if (mounted) {
         setState(() {
           _replyToCommentId = null;
           _replyToAuthor = null;
+          _commentMediaUrl = null;
+          _commentMediaType = null;
           _commentsFuture = context.read<MessagingApiService>().getTaleComments(
             _commentTargetTaleId,
           );
