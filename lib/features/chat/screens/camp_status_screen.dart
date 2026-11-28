@@ -14,6 +14,7 @@ import '../services/media_api_service.dart';
 import '../../users/providers/user_provider.dart';
 import 'status_viewer_screen.dart';
 import '../widgets/status_video_editor.dart';
+import '../widgets/camp_card_shimmer.dart';
 
 /// Camp-scoped status updates. They use the existing 24-hour status engine,
 /// but stay separate from personal Messenger statuses.
@@ -290,7 +291,49 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
         builder: (context, provider, _) {
           final statuses = provider.campStories;
           if (provider.campLoading && statuses.isEmpty) {
-            return const Center(child: CircularProgressIndicator());
+            return ListView(
+              physics: const NeverScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(16, 20, 16, 32),
+              children: [CampCardShimmer(tale: true, count: 3)],
+            );
+          }
+          if (provider.campError != null && statuses.isEmpty) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.cloud_off_rounded,
+                      size: 42,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Camp Status could not be loaded',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Check your connection and try again.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: () =>
+                          provider.load(scope: 'camp', forceRefresh: true),
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: const Text('Try again'),
+                    ),
+                  ],
+                ),
+              ),
+            );
           }
           final own = statuses
               .where((story) => story.isOwn)
