@@ -14,7 +14,8 @@ class StoryStyle {
     StoryStyle('ocean', Color(0xFF0A6174), Colors.white),
     StoryStyle('forest', Color(0xFF285943), Colors.white),
     StoryStyle('violet', Color(0xFF5D3A8E), Colors.white),
-    StoryStyle('gold', Color(0xFF8A6419), Colors.white),
+    // Saturated enough to remain visible on dark Tale/status cards.
+    StoryStyle('gold', Color(0xFFB87900), Colors.white),
   ];
 
   /// Resolve the named style through the active app theme. The style key is
@@ -53,8 +54,12 @@ class StoryStyle {
       ),
       'gold': StoryStyle(
         'gold',
-        colors.tertiaryContainer,
-        colors.onTertiaryContainer,
+        colors.brightness == Brightness.dark
+            ? const Color(0xFFB87900)
+            : const Color(0xFFFFD166),
+        colors.brightness == Brightness.dark
+            ? Colors.white
+            : const Color(0xFF4A3200),
       ),
     };
     if (key == 'random') {
@@ -93,6 +98,7 @@ class Story {
   final bool viewed;
   final bool isOwn;
   final String styleKey;
+  final String scope;
 
   const Story({
     required this.id,
@@ -108,6 +114,7 @@ class Story {
     this.viewed = false,
     this.isOwn = false,
     this.styleKey = 'midnight',
+    this.scope = 'friends',
   });
 
   Story copyWith({bool? viewed}) => Story(
@@ -124,9 +131,17 @@ class Story {
     viewed: viewed ?? this.viewed,
     isOwn: isOwn,
     styleKey: styleKey,
+    scope: scope,
   );
 
   factory Story.fromJson(Map<String, dynamic> json) {
+    final author = json['author'] is Map
+        ? Map<String, dynamic>.from(json['author'] as Map)
+        : json['user'] is Map
+        ? Map<String, dynamic>.from(json['user'] as Map)
+        : json['profile'] is Map
+        ? Map<String, dynamic>.from(json['profile'] as Map)
+        : <String, dynamic>{};
     final media = json['media'] is Map
         ? Map<String, dynamic>.from(json['media'] as Map)
         : <String, dynamic>{};
@@ -153,12 +168,16 @@ class Story {
         : declaredType;
     return Story(
       id: '${json['id']}',
-      userId: '${json['userId'] ?? json['user_id']}',
+      userId:
+          '${json['userId'] ?? json['user_id'] ?? author['id'] ?? author['userId'] ?? author['user_id']}',
       displayName:
-          '${json['displayName'] ?? json['display_name'] ?? 'Griot user'}',
-      username: json['username']?.toString(),
+          '${json['displayName'] ?? json['display_name'] ?? author['displayName'] ?? author['display_name'] ?? author['name'] ?? 'Griot user'}',
+      username: (json['username'] ?? author['username'])?.toString(),
       avatarUrl: _resolveUrl(
-        json['avatarUrl']?.toString() ?? json['avatar_url']?.toString(),
+        json['avatarUrl']?.toString() ??
+            json['avatar_url']?.toString() ??
+            author['avatarUrl']?.toString() ??
+            author['avatar_url']?.toString(),
       ),
       text: json['text']?.toString(),
       mediaUrl: mediaUrl,
@@ -177,6 +196,12 @@ class Story {
           json['styleKey']?.toString() ??
           json['style_key']?.toString() ??
           'midnight',
+      scope:
+          json['scope']?.toString() ??
+          json['status_scope']?.toString() ??
+          json['statusScope']?.toString() ??
+          json['story_scope']?.toString() ??
+          'friends',
     );
   }
 

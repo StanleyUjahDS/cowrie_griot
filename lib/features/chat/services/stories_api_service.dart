@@ -6,12 +6,23 @@ class StoriesApiService {
   final ApiClient _client;
   StoriesApiService({required ApiClient client}) : _client = client;
 
-  Future<List<Story>> list({bool forceRefresh = false}) async {
+  Future<List<Story>> list({
+    bool forceRefresh = false,
+    String scope = 'friends',
+  }) async {
     final response = await _client.get(
-      ApiConfig.stories,
+      Uri.parse(
+        ApiConfig.stories,
+      ).replace(queryParameters: {'scope': scope}).toString(),
       forceRefresh: forceRefresh,
     );
-    final data = response is Map ? response['data'] : response;
+    // Production has returned both `{data: [...]}` and `{data: {stories: [...]}}`
+    // over the lifetime of the endpoint. Accept both so a successful response
+    // cannot silently become an empty Camp Status rail.
+    dynamic data = response is Map ? response['data'] : response;
+    if (data is Map) {
+      data = data['stories'] ?? data['statuses'] ?? data['items'];
+    }
     return data is List
         ? data
               .whereType<Map>()
@@ -25,6 +36,7 @@ class StoriesApiService {
     String? mediaId,
     String? styleKey,
     String? contentType,
+    String scope = 'friends',
   }) async {
     final response = await _client.post(
       ApiConfig.stories,
@@ -34,6 +46,7 @@ class StoriesApiService {
           'styleKey': styleKey,
         if (contentType != null && contentType.trim().isNotEmpty)
           'contentType': contentType,
+        'scope': scope,
         ...?mediaId == null ? null : {'mediaId': mediaId},
       },
     );
