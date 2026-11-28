@@ -559,6 +559,16 @@ class CampStatusRail extends StatelessWidget {
               ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
             ),
             const Spacer(),
+            if (own.isNotEmpty)
+              TextButton.icon(
+                onPressed: onAdd,
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('Add'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+              ),
             Text(
               '24 hours',
               style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
@@ -649,18 +659,29 @@ class _CampStatusRailTile extends StatelessWidget {
                     Positioned(
                       right: -1,
                       bottom: -1,
-                      child: Container(
-                        width: 22,
-                        height: 22,
-                        decoration: BoxDecoration(
-                          color: colors.primary,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: colors.surface, width: 2),
-                        ),
-                        child: Icon(
-                          Icons.add_rounded,
-                          size: 15,
-                          color: colors.onPrimary,
+                      child: Material(
+                        color: colors.primary,
+                        shape: const CircleBorder(),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: onAdd,
+                          customBorder: const CircleBorder(),
+                          child: Container(
+                            width: 22,
+                            height: 22,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: colors.surface,
+                                width: 2,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.add_rounded,
+                              size: 15,
+                              color: colors.onPrimary,
+                            ),
+                          ),
                         ),
                       ),
                     ),
