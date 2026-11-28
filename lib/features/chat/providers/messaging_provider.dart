@@ -426,6 +426,16 @@ class MessagingProvider extends ChangeNotifier {
     String conversationId, {
     Duration maxAge = const Duration(seconds: 20),
   }) async {
+    // Navigation, the home-screen prefetcher, and a push-tap can all request
+    // the same thread within the same frame. Wait for the in-flight request
+    // rather than returning early and making the message jump fail to find
+    // the notification's target.
+    if (_isLoadingMessages[conversationId] == true) {
+      for (var attempt = 0; attempt < 80; attempt++) {
+        if (_isLoadingMessages[conversationId] != true) break;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    }
     final cached = _messagesByConversation[conversationId];
     final lastRefresh = _lastMessageRefreshAt[conversationId];
     if (cached != null &&
@@ -639,6 +649,10 @@ class MessagingProvider extends ChangeNotifier {
             DateTime.tryParse(event['createdAt']?.toString() ?? '') ??
             DateTime.now();
         return {
+          // Keep the server's target/actor identifiers alongside the rendered
+          // copy. The notification list uses these to open the exact Tale,
+          // Campfire, or profile that generated the activity.
+          ...event,
           'id': 'event_${event['id']}',
           'type': type,
           'title': title,
@@ -2080,7 +2094,14 @@ class MessagingProvider extends ChangeNotifier {
   // ==========================================================
 
   final Set<String> _receiptRequestsInFlight = <String>{};
+  // Prevent a duplicate text send when the composer callback fires twice
+  // before the first request has returned. Media already has an equivalent
+  // guard because uploads take longer and expose this race more often.
+  final Set<String> _textSendsInFlight = <String>{};
   final Set<String> _mediaSendsInFlight = <String>{};
+  // Channel posts have their own endpoint, so protect that path from a
+  // double-tap while the upload/create request is still in flight too.
+  final Set<String> _channelMediaSendsInFlight = <String>{};
   final Map<String, MessageStatus> _pendingMessageStatuses =
       <String, MessageStatus>{};
 
@@ -2238,18 +2259,25 @@ class MessagingProvider extends ChangeNotifier {
                 candidate.clientMessageId == authoritative.clientMessageId) ||
             (authoritative.mediaId != null &&
                 candidate.mediaId == authoritative.mediaId);
+        bool visualSticker(MessageType type) =>
+            type == MessageType.sticker ||
+            type == MessageType.image ||
+            type == MessageType.video;
+        final sameStickerVisual =
+            visualSticker(candidate.type) &&
+            visualSticker(authoritative.type) &&
+            (candidate.text == '✨ Sticker' || candidate.text.trim().isEmpty) &&
+            (authoritative.text == '✨ Sticker' ||
+                authoritative.text.trim().isEmpty);
         final clientDuplicate =
             (candidate.id.startsWith('client_') ||
                 authoritative.id.startsWith('client_')) &&
             (candidate.clientMessageId == null ||
                 authoritative.clientMessageId == null) &&
             candidate.senderId == authoritative.senderId &&
-            (candidate.text == authoritative.text ||
-                (candidate.text == '✨ Sticker' &&
-                    (authoritative.type == MessageType.sticker ||
-                        authoritative.type == MessageType.image ||
-                        authoritative.type == MessageType.video))) &&
+            (candidate.text == authoritative.text || sameStickerVisual) &&
             (candidate.type == authoritative.type ||
+                sameStickerVisual ||
                 (candidate.isAudio && authoritative.isAudio)) &&
             candidate.createdAt.difference(authoritative.createdAt).abs() <=
                 const Duration(minutes: 2);
@@ -2703,6 +2731,9 @@ class MessagingProvider extends ChangeNotifier {
     }
 
     final currentUserId = _userProvider.user?.id ?? '';
+    final sendKey =
+        '$conversationId\u0000${replyToMessageId ?? ''}\u0000$trimmed';
+    if (!_textSendsInFlight.add(sendKey)) return;
     final clientMsgId = 'client_${_uuid.v4()}';
 
     final optimisticMessage = ChatMessage(
@@ -2738,6 +2769,8 @@ class MessagingProvider extends ChangeNotifier {
         notifyListeners();
       }
       rethrow;
+    } finally {
+      _textSendsInFlight.remove(sendKey);
     }
   }
 
@@ -3865,7 +3898,19 @@ class MessagingProvider extends ChangeNotifier {
 
     try {
       final posts = await _apiService.getChannelPosts(conversationId);
-      _channelPosts[conversationId] = posts;
+      // A refresh can overlap with the socket echo or a previous page. Keep
+      // one authoritative row per server post so media is never painted
+      // twice after returning to a channel.
+      final byId = <String, ChatMessage>{};
+      for (final post in posts) {
+        final key = post.id.trim().isNotEmpty
+            ? post.id
+            : '${post.senderId}|${post.createdAt.microsecondsSinceEpoch}|${post.mediaId ?? post.mediaUrl ?? post.text}';
+        byId[key] = post;
+      }
+      final deduped = byId.values.toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      _channelPosts[conversationId] = deduped;
     } catch (e) {
       debugPrint('Error loading channel posts: $e');
     } finally {
@@ -3878,6 +3923,8 @@ class MessagingProvider extends ChangeNotifier {
     String conversationId,
     String content, {
     String? mediaId,
+    String? mediaUrl,
+    MessageType? type,
   }) async {
     try {
       final post = await _apiService.createChannelPost(
@@ -3885,9 +3932,13 @@ class MessagingProvider extends ChangeNotifier {
         content,
         mediaId: mediaId,
       );
+      final resolvedPost = post.copyWith(
+        mediaUrl: mediaUrl ?? post.mediaUrl,
+        type: type ?? post.type,
+      );
       final list = _channelPosts[conversationId] ?? [];
-      if (!list.any((item) => item.id == post.id)) {
-        _channelPosts[conversationId] = [post, ...list];
+      if (!list.any((item) => item.id == resolvedPost.id)) {
+        _channelPosts[conversationId] = [resolvedPost, ...list];
       }
       notifyListeners();
     } catch (e) {
@@ -3927,17 +3978,28 @@ class MessagingProvider extends ChangeNotifier {
     required MessageType type,
     String? content,
   }) async {
+    final sendKey = '$conversationId\u0000$filePath';
+    if (!_channelMediaSendsInFlight.add(sendKey)) return;
     try {
       // 1. Upload
       final Map<String, dynamic> uploadResult = await _mediaApiService
           .uploadMedia(filePath, conversationId: conversationId);
       final String mediaId = uploadResult['id']?.toString() ?? '';
+      final mediaUrl = uploadResult['mediaUrl']?.toString();
 
       // 2. Create Post
-      await createChannelPost(conversationId, content ?? '', mediaId: mediaId);
+      await createChannelPost(
+        conversationId,
+        content ?? '',
+        mediaId: mediaId,
+        mediaUrl: mediaUrl,
+        type: type,
+      );
     } catch (e) {
       debugPrint('Error sending channel media post: $e');
       rethrow;
+    } finally {
+      _channelMediaSendsInFlight.remove(sendKey);
     }
   }
 

@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../models/tale_categories.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:any_link_preview/any_link_preview.dart';
@@ -45,10 +46,12 @@ class _MentionTextEditingController extends TextEditingController {
     final mentionStyle = baseStyle.copyWith(
       color: mentionColor,
       fontWeight: FontWeight.w700,
+      fontStyle: FontStyle.italic,
     );
     final hashtagStyle = baseStyle.copyWith(
       color: hashtagColor,
       fontWeight: FontWeight.w700,
+      fontStyle: FontStyle.italic,
     );
     final spans = <TextSpan>[];
     final tokenRegex = RegExp(
@@ -108,19 +111,7 @@ class _CreateTaleScreenState extends State<CreateTaleScreen>
   static const _legacyDraftStorageKey = 'griot_tale_composer_draft_v1';
   static const _freePartLimit = 500;
   static const _plusPartLimit = 2000;
-  static const _categories = <String>[
-    'Personal',
-    'Finance',
-    'Crypto',
-    'Technology',
-    'Health',
-    'Education',
-    'Lessons',
-    'Culture',
-    'Community',
-    'Ideas',
-    'History',
-  ];
+  static List<String> get _categories => TaleCategories.publishable;
 
   final List<TextEditingController> _threadControllers = [
     _MentionTextEditingController(),
@@ -691,12 +682,16 @@ class _CreateTaleScreenState extends State<CreateTaleScreen>
       _showError('Wait for the image to finish uploading.');
       return;
     }
+    // Dismiss the keyboard before publishing so the composer cannot retain a
+    // stale focused field while the request is in flight.
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _publishing = true);
     try {
       String? threadId = _initialThreadId;
+      final messaging = context.read<MessagingApiService>();
       for (var index = 0; index < segments.length; index++) {
         final segment = segments[index];
-        final result = await context.read<MessagingApiService>().publishTale(
+        final result = await messaging.publishTale(
           category: _category,
           // A retell is a repost, never a quote post. Any text/media belongs
           // to co-tell and must not alter the original Tale presentation.
@@ -723,9 +718,15 @@ class _CreateTaleScreenState extends State<CreateTaleScreen>
         );
         threadId =
             result['thread_id']?.toString() ?? result['threadId']?.toString();
+        if (index < segments.length - 1 &&
+            (threadId == null || threadId.isEmpty)) {
+          throw const FormatException(
+            'The Tale was created but its next part could not be linked.',
+          );
+        }
       }
-      if (mounted) Navigator.of(context).pop(true);
       await _clearDraft();
+      if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
       if (mounted) _showError('Could not publish Tale: $error');
     } finally {
@@ -947,7 +948,7 @@ class _CreateTaleScreenState extends State<CreateTaleScreen>
   }) {
     final editorController = _threadControllers[index];
     if (editorController is _MentionTextEditingController) {
-      editorController.mentionColor = colors.primary;
+      editorController.mentionColor = colors.tertiary;
       editorController.hashtagColor = colors.tertiary;
     }
     return ValueListenableBuilder<TextEditingValue>(

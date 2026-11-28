@@ -64,6 +64,7 @@ class _TalePublicScreenState extends State<TalePublicScreen>
   bool _readerChromeVisible = true;
   late final AnimationController _readerChromeAnimation;
   final Map<String, Map<String, int>> _commentVotes = {};
+  String _commentSort = 'newest';
 
   GlobalKey _threadPartKey(String taleId) {
     return _threadPartKeys.putIfAbsent(taleId, GlobalKey.new);
@@ -85,20 +86,13 @@ class _TalePublicScreenState extends State<TalePublicScreen>
     // media, counts and author data are not stale or missing when a card is
     // opened from Camp.
     final api = context.read<MessagingApiService>();
-    _taleFuture = api
-        .getTale(widget.taleId)
-        .then((remote) {
-          if (remote.isNotEmpty) return remote;
-          return widget.initialTale ?? <String, dynamic>{};
-        })
-        .catchError((_) => widget.initialTale ?? <String, dynamic>{});
+    // Record the impression before loading the canonical payload so the
+    // returned view_count includes this reader immediately. The write is
+    // idempotent per viewer on the API, and a transient write failure must
+    // never prevent the Tale from opening.
+    _taleFuture = _loadTaleAfterRecordingView(api);
     _commentsFuture = context.read<MessagingApiService>().getTaleComments(
       widget.taleId,
-    );
-    // Count a reader once when the dedicated Tale screen opens. The backend
-    // endpoint is idempotent for the current viewer, so retries are safe.
-    unawaited(
-      context.read<MessagingApiService>().markTaleViewed(widget.taleId),
     );
     _commentTargetTaleId = widget.taleId;
     _commentTargetThreadId = widget.initialTale == null
@@ -119,6 +113,24 @@ class _TalePublicScreenState extends State<TalePublicScreen>
         widget.taleId,
       );
     }
+  }
+
+  Future<Map<String, dynamic>> _loadTaleAfterRecordingView(
+    MessagingApiService api,
+  ) async {
+    try {
+      await api.markTaleViewed(widget.taleId);
+    } catch (_) {
+      // Keep the reader usable if analytics/view tracking is temporarily
+      // unavailable. The next open will retry the idempotent write.
+    }
+    try {
+      final remote = await api.getTale(widget.taleId);
+      if (remote.isNotEmpty) return remote;
+    } catch (_) {
+      // Fall back to the feed snapshot for offline/shared-link resilience.
+    }
+    return widget.initialTale ?? <String, dynamic>{};
   }
 
   Widget _threadSection(
@@ -487,9 +499,11 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                 : 0,
           };
         }
-        final roots = comments
-            .where((comment) => _commentParentId(comment) == null)
-            .toList(growable: false);
+        final roots =
+            comments
+                .where((comment) => _commentParentId(comment) == null)
+                .toList()
+              ..sort(_compareComments);
         final visibleRoots = roots
             .take(_visibleCommentLimit)
             .toList(growable: false);
@@ -522,6 +536,23 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                       color: colors.onSurfaceVariant,
                       fontWeight: FontWeight.w700,
                     ),
+                  ),
+                  const SizedBox(width: 6),
+                  PopupMenuButton<String>(
+                    tooltip: 'Filter comments',
+                    icon: const Icon(Icons.tune_rounded, size: 20),
+                    initialValue: _commentSort,
+                    onSelected: (value) {
+                      setState(() {
+                        _commentSort = value;
+                        _visibleCommentLimit = 20;
+                      });
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'newest', child: Text('Newest')),
+                      PopupMenuItem(value: 'oldest', child: Text('Oldest')),
+                      PopupMenuItem(value: 'top', child: Text('Most liked')),
+                    ],
                   ),
                 ],
               ),
@@ -984,8 +1015,20 @@ class _TalePublicScreenState extends State<TalePublicScreen>
           child: CampTaleActionButton(
             icon: Icons.repeat_rounded,
             label: 'Retell',
-            tooltip: 'Retell or co-tell',
-            onTap: id.isEmpty ? null : () => _showCommentRetellActions(comment),
+            tooltip: 'Retell comment',
+            onTap: id.isEmpty
+                ? null
+                : () => _retellComment(comment, _commentAuthor(comment)),
+          ),
+        ),
+        Expanded(
+          child: CampTaleActionButton(
+            icon: Icons.account_tree_rounded,
+            label: 'Co-tell',
+            tooltip: 'Co-tell with your own text',
+            onTap: id.isEmpty
+                ? null
+                : () => _coTellComment(comment, _commentAuthor(comment)),
           ),
         ),
       ],
@@ -1013,35 +1056,6 @@ class _TalePublicScreenState extends State<TalePublicScreen>
       activeColor: color,
       onTap: id.isEmpty ? null : () => _voteComment(id, nextVote),
     );
-  }
-
-  Future<void> _showCommentRetellActions(Map<String, dynamic> comment) async {
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      useRootNavigator: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.repeat_rounded),
-              title: const Text('Retell'),
-              onTap: () => Navigator.pop(sheetContext, 'retell'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.link_rounded),
-              title: const Text('Co-tell'),
-              onTap: () => Navigator.pop(sheetContext, 'cotell'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (!mounted) return;
-    if (choice == 'retell') _retellComment(comment, _commentAuthor(comment));
-    if (choice == 'cotell') _coTellComment(comment, _commentAuthor(comment));
   }
 
   Future<void> _voteComment(String commentId, String? vote) async {
@@ -1101,91 +1115,94 @@ class _TalePublicScreenState extends State<TalePublicScreen>
 
   Widget _commentComposer(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return SafeArea(
+    // The reader route already wraps its body in SafeArea. Keeping this
+    // composer as a plain overlay avoids applying the bottom inset twice.
+    return Padding(
       key: _commentComposerKey,
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(0, 12, 0, 4),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_replyToCommentId != null)
-              Row(
-                children: [
-                  Icon(Icons.reply_rounded, size: 16, color: colors.primary),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'Replying to ${_replyToAuthor ?? 'comment'} · $_commentTargetLabel',
-                      style: TextStyle(
-                        color: colors.onSurfaceVariant,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => setState(() {
-                      _replyToCommentId = null;
-                      _replyToAuthor = null;
-                    }),
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                  ),
-                ],
-              ),
+      padding: const EdgeInsets.fromLTRB(0, 12, 0, 4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_replyToCommentId != null)
             Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                Icon(Icons.reply_rounded, size: 16, color: colors.primary),
+                const SizedBox(width: 6),
                 Expanded(
-                  child: TextField(
-                    controller: _commentController,
-                    focusNode: _commentFocusNode,
-                    minLines: 1,
-                    maxLines: 4,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: InputDecoration(
-                      hintText: _replyToCommentId == null
-                          ? 'Comment on $_commentTargetLabel…'
-                          : 'Write a reply…',
-                      filled: true,
-                      fillColor: colors.surfaceContainerHighest.withValues(
-                        alpha: .22,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(18),
-                        borderSide: BorderSide(
-                          color: colors.outlineVariant.withValues(alpha: .45),
-                        ),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(18),
-                        borderSide: BorderSide(
-                          color: colors.outlineVariant.withValues(alpha: .45),
-                        ),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 11,
-                      ),
+                  child: Text(
+                    'Replying to ${_replyToAuthor ?? 'comment'} · $_commentTargetLabel',
+                    style: TextStyle(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 12,
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                IconButton.filled(
-                  tooltip: 'Post comment',
-                  onPressed: _postingComment ? null : () => _postComment(),
-                  icon: _postingComment
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.send_rounded),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => setState(() {
+                    _replyToCommentId = null;
+                    _replyToAuthor = null;
+                  }),
+                  icon: const Icon(Icons.close_rounded, size: 18),
                 ),
               ],
             ),
-          ],
-        ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _commentController,
+                  focusNode: _commentFocusNode,
+                  onTapOutside: (_) {
+                    _commentFocusNode.unfocus();
+                    FocusManager.instance.primaryFocus?.unfocus();
+                  },
+                  minLines: 1,
+                  maxLines: 4,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: InputDecoration(
+                    hintText: _replyToCommentId == null
+                        ? 'Comment on $_commentTargetLabel…'
+                        : 'Write a reply…',
+                    filled: true,
+                    // Use an opaque theme surface so the fixed composer
+                    // remains readable over media, comments, and ads.
+                    fillColor: colors.surfaceContainerHighest,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      borderSide: BorderSide(
+                        color: colors.outlineVariant.withValues(alpha: .45),
+                      ),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      borderSide: BorderSide(
+                        color: colors.outlineVariant.withValues(alpha: .45),
+                      ),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 11,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                tooltip: 'Post comment',
+                onPressed: _postingComment ? null : () => _postComment(),
+                icon: _postingComment
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.send_rounded),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -1304,6 +1321,30 @@ class _TalePublicScreenState extends State<TalePublicScreen>
     final value = comment['createdAt'] ?? comment['created_at'];
     final date = DateTime.tryParse('${value ?? ''}');
     return date == null ? '' : _formatDate(date);
+  }
+
+  int _compareComments(Map<String, dynamic> a, Map<String, dynamic> b) {
+    if (_commentSort == 'top') {
+      final aVotes =
+          int.tryParse('${a['upvoteCount'] ?? a['upvote_count'] ?? 0}') ?? 0;
+      final bVotes =
+          int.tryParse('${b['upvoteCount'] ?? b['upvote_count'] ?? 0}') ?? 0;
+      final byVotes = bVotes.compareTo(aVotes);
+      if (byVotes != 0) return byVotes;
+    }
+    final aDate = DateTime.tryParse(
+      '${a['createdAt'] ?? a['created_at'] ?? ''}',
+    );
+    final bDate = DateTime.tryParse(
+      '${b['createdAt'] ?? b['created_at'] ?? ''}',
+    );
+    final aMillis = aDate?.millisecondsSinceEpoch ?? 0;
+    final bMillis = bDate?.millisecondsSinceEpoch ?? 0;
+    final byDate = _commentSort == 'oldest'
+        ? aMillis.compareTo(bMillis)
+        : bMillis.compareTo(aMillis);
+    if (byDate != 0) return byDate;
+    return '${a['id'] ?? ''}'.compareTo('${b['id'] ?? ''}');
   }
 
   @override
@@ -1501,7 +1542,10 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                     // Reserve a stable toolbar gutter inside the scroll content. The
                     // reader app bar itself is an overlay, so showing/hiding it never
                     // reflows the Tale or comments.
-                    padding: const EdgeInsets.fromLTRB(12, 68, 12, 112),
+                    // Keep final comments above the fixed composer. The
+                    // composer sits outside the scroll view so it remains
+                    // available while reading the Tale and its replies.
+                    padding: const EdgeInsets.fromLTRB(12, 68, 12, 136),
                     children: [
                       KeyedSubtree(
                         key: _primaryTaleKey,
@@ -1710,6 +1754,8 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                                 ),
                               ],
                               const SizedBox(height: 10),
+                              CampTaleViewCount(count: viewCount),
+                              const SizedBox(height: 4),
                               Builder(
                                 builder: (context) {
                                   final colors = Theme.of(context).colorScheme;
@@ -1748,125 +1794,6 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                                     children: [
                                       Row(
                                         children: [
-                                          Expanded(
-                                            child: PopupMenuButton<String>(
-                                              tooltip: 'Tale actions',
-                                              padding: EdgeInsets.zero,
-                                              icon: Row(
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.center,
-                                                children: [
-                                                  const Icon(
-                                                    Icons.repeat_rounded,
-                                                    size: 18,
-                                                  ),
-                                                  const SizedBox(width: 5),
-                                                  Text(
-                                                    '${retellCount + coTellCount}',
-                                                    style: TextStyle(
-                                                      fontSize: 12,
-                                                      color: colors
-                                                          .onSurfaceVariant,
-                                                      fontWeight:
-                                                          FontWeight.w800,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                              onSelected: (value) {
-                                                if (value == 'retell') {
-                                                  _retell(tale);
-                                                }
-                                                if (value == 'cotell') {
-                                                  _coTell(tale);
-                                                }
-                                                if (value == 'continue') {
-                                                  _continueTale(tale);
-                                                }
-                                                if (value == 'tip') {
-                                                  _tipTaleCreator(tale);
-                                                }
-                                                if (value == 'bookmark') {
-                                                  _toggleBookmark(tale);
-                                                }
-                                              },
-                                              itemBuilder: (_) => [
-                                                const PopupMenuItem(
-                                                  value: 'retell',
-                                                  child: ListTile(
-                                                    contentPadding:
-                                                        EdgeInsets.zero,
-                                                    leading: Icon(
-                                                      Icons.repeat_rounded,
-                                                    ),
-                                                    title: Text('Retell'),
-                                                  ),
-                                                ),
-                                                PopupMenuItem(
-                                                  value: 'cotell',
-                                                  enabled:
-                                                      _threadId(tale) != null,
-                                                  child: ListTile(
-                                                    contentPadding:
-                                                        EdgeInsets.zero,
-                                                    leading: Icon(
-                                                      Icons
-                                                          .account_tree_rounded,
-                                                    ),
-                                                    title: Text(
-                                                      'Co-tell ($coTellCount)',
-                                                    ),
-                                                  ),
-                                                ),
-                                                PopupMenuItem(
-                                                  value: 'continue',
-                                                  enabled:
-                                                      _threadId(tale) != null,
-                                                  child: const ListTile(
-                                                    contentPadding:
-                                                        EdgeInsets.zero,
-                                                    leading: Icon(
-                                                      Icons.add_link_rounded,
-                                                    ),
-                                                    title: Text(
-                                                      'Continue this Tale',
-                                                    ),
-                                                  ),
-                                                ),
-                                                const PopupMenuItem(
-                                                  value: 'tip',
-                                                  child: ListTile(
-                                                    contentPadding:
-                                                        EdgeInsets.zero,
-                                                    leading: Icon(
-                                                      Icons
-                                                          .volunteer_activism_outlined,
-                                                    ),
-                                                    title: Text('Gift creator'),
-                                                  ),
-                                                ),
-                                                PopupMenuItem(
-                                                  value: 'bookmark',
-                                                  child: ListTile(
-                                                    contentPadding:
-                                                        EdgeInsets.zero,
-                                                    leading: Icon(
-                                                      isBookmarked
-                                                          ? Icons
-                                                                .bookmark_rounded
-                                                          : Icons
-                                                                .bookmark_border_rounded,
-                                                    ),
-                                                    title: Text(
-                                                      isBookmarked
-                                                          ? 'Remove bookmark'
-                                                          : 'Bookmark Tale',
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
                                           countAction(
                                             icon: viewerUpvoted
                                                 ? Icons.thumb_up_alt_rounded
@@ -1908,6 +1835,21 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                                                   ),
                                           ),
                                           countAction(
+                                            icon: Icons.repeat_rounded,
+                                            tooltip: 'Retell Tale',
+                                            count: '$retellCount',
+                                            onPressed: () => _retell(tale),
+                                          ),
+                                          countAction(
+                                            icon: Icons.account_tree_rounded,
+                                            tooltip:
+                                                'Co-tell with your own text',
+                                            count: '$coTellCount',
+                                            onPressed: _threadId(tale) == null
+                                                ? null
+                                                : () => _coTell(tale),
+                                          ),
+                                          countAction(
                                             icon: Icons
                                                 .volunteer_activism_outlined,
                                             tooltip: 'Gift creator',
@@ -1928,35 +1870,59 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                                               );
                                             },
                                           ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Padding(
-                                        padding: const EdgeInsets.only(
-                                          bottom: 6,
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            Icon(
-                                              Icons.visibility_outlined,
-                                              size: 15,
-                                              color: Theme.of(
-                                                context,
-                                              ).colorScheme.onSurfaceVariant,
-                                            ),
-                                            const SizedBox(width: 5),
-                                            Text(
-                                              '${formatTaleViewCount(viewCount)} ${viewCount == 1 ? 'view' : 'views'}',
-                                              style: TextStyle(
-                                                color: Theme.of(
-                                                  context,
-                                                ).colorScheme.onSurfaceVariant,
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w600,
+                                          Expanded(
+                                            child: PopupMenuButton<String>(
+                                              tooltip: 'More Tale actions',
+                                              icon: const Icon(
+                                                Icons.more_horiz_rounded,
                                               ),
+                                              onSelected: (value) {
+                                                if (value == 'continue') {
+                                                  _continueTale(tale);
+                                                } else if (value ==
+                                                    'bookmark') {
+                                                  _toggleBookmark(tale);
+                                                }
+                                              },
+                                              itemBuilder: (_) => [
+                                                PopupMenuItem(
+                                                  value: 'continue',
+                                                  enabled:
+                                                      _threadId(tale) != null,
+                                                  child: const ListTile(
+                                                    contentPadding:
+                                                        EdgeInsets.zero,
+                                                    leading: Icon(
+                                                      Icons.add_link_rounded,
+                                                    ),
+                                                    title: Text(
+                                                      'Continue this Tale',
+                                                    ),
+                                                  ),
+                                                ),
+                                                PopupMenuItem(
+                                                  value: 'bookmark',
+                                                  child: ListTile(
+                                                    contentPadding:
+                                                        EdgeInsets.zero,
+                                                    leading: Icon(
+                                                      isBookmarked
+                                                          ? Icons
+                                                                .bookmark_rounded
+                                                          : Icons
+                                                                .bookmark_border_rounded,
+                                                    ),
+                                                    title: Text(
+                                                      isBookmarked
+                                                          ? 'Remove bookmark'
+                                                          : 'Bookmark Tale',
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
                                             ),
-                                          ],
-                                        ),
+                                          ),
+                                        ],
                                       ),
                                       SizedBox(
                                         width: double.infinity,
@@ -2005,7 +1971,6 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                       const SizedBox(height: 18),
                       _taleSeparator(context),
                       _commentsSection(context, tale),
-                      _commentComposer(context),
                       const SizedBox(height: 12),
                       const CampNativeAdCard(
                         key: ValueKey('tale-reader-native-ad'),
@@ -2019,6 +1984,15 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                 );
               },
             ),
+          ),
+          // Keep commenting available while the reader scrolls through the
+          // Tale. SafeArea inside the composer also lifts it above the home
+          // indicator and the keyboard when it is open.
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 0,
+            child: _commentComposer(context),
           ),
           Positioned(
             top: 0,
@@ -2615,6 +2589,10 @@ class _TalePublicScreenState extends State<TalePublicScreen>
   }
 }
 
+// Kept as a reusable reader placeholder for future staged loading states.
+// The current reader uses the shared CampCardShimmer while its Tale request
+// is pending, so this private widget is intentionally not referenced yet.
+// ignore: unused_element
 class _TaleReaderLoadingSkeleton extends StatelessWidget {
   const _TaleReaderLoadingSkeleton();
 

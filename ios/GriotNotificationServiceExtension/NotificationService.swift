@@ -41,14 +41,28 @@ final class NotificationService: UNNotificationServiceExtension {
                Self.isImage(response: response, data: data),
                let attachment = Self.makeAttachment(data: data, identifier: request.identifier) {
                 content.attachments = [attachment]
-                // On iOS 15+, an INSendMessageIntent makes the notification
-                // render as a communication notification: the sender avatar
-                // is shown at the leading edge and iOS overlays Griot's app
-                // identity automatically. If the intent cannot be built or
-                // applied, the image attachment remains the safe fallback.
-                if let intent = Self.messageIntent(userInfo: userInfo, body: content.body, imageData: data),
-                   let updated = try? content.updating(from: intent) {
-                    deliveredContent = updated
+                // A communication notification is only promoted after iOS
+                // receives a donated *incoming* interaction. Creating the
+                // intent and calling updating(from:) without donating it
+                // leaves this as a regular app notification, which makes the
+                // Griot icon the leading image instead of the sender avatar.
+                if let intent = Self.messageIntent(
+                    userInfo: userInfo,
+                    body: content.body,
+                    imageData: data
+                ) {
+                    Self.donateIncoming(intent, content: content) { updated in
+                        if let updated {
+                            // Keep the downloaded avatar attachment as a
+                            // fallback for notification surfaces that do not
+                            // use the communication presentation.
+                            let mutable = updated.mutableCopy() as? UNMutableNotificationContent
+                            mutable?.attachments = content.attachments
+                            deliveredContent = mutable ?? updated
+                        }
+                        contentHandler(deliveredContent)
+                    }
+                    return
                 }
             }
             contentHandler(deliveredContent)
@@ -149,6 +163,15 @@ final class NotificationService: UNNotificationServiceExtension {
         }
 
         let senderName = stringValue(["senderName", "sender_name", "senderDisplayName", "sender_display_name", "actorName"]) ?? "Griot contact"
+        let conversationType = (stringValue(["conversationType", "conversation_type"]) ?? "").lowercased()
+        let isSharedConversation =
+            stringValue(["isSharedConversation", "is_shared_conversation"]) == "true" ||
+            ["group", "group_chat", "channel", "broadcast"].contains(conversationType)
+        // Only groups/channels receive a group heading. A direct chat's
+        // contact label must not be promoted to a second sender line.
+        let conversationName = isSharedConversation
+            ? stringValue(["conversationName", "conversation_name"])
+            : nil
         let senderID = stringValue(["senderId", "sender_id", "actorId", "actor_id", "userId", "user_id"]) ?? senderName
         let conversationID = stringValue(["conversationId", "conversation_id", "chatId", "chat_id", "campfireId", "campfire_id"]) ?? senderID
         let handle = INPersonHandle(value: senderID, type: .unknown)
@@ -162,14 +185,37 @@ final class NotificationService: UNNotificationServiceExtension {
         )
         return INSendMessageIntent(
             recipients: nil,
+            // INSendMessageIntent exposes only outgoing message types even
+            // for a received communication notification; the sender/person
+            // fields determine the incoming avatar presentation.
             outgoingMessageType: .outgoingMessageText,
             content: body,
-            speakableGroupName: nil,
+            speakableGroupName: conversationName.map {
+                INSpeakableString(spokenPhrase: $0)
+            },
             conversationIdentifier: conversationID,
             serviceName: "Griot",
             sender: sender,
             attachments: nil
         )
+    }
+
+    private static func donateIncoming(
+        _ intent: INSendMessageIntent,
+        content: UNNotificationContent,
+        completion: @escaping (UNNotificationContent?) -> Void
+    ) {
+        let interaction = INInteraction(intent: intent, response: nil)
+        interaction.direction = .incoming
+        interaction.donate { error in
+            guard error == nil else {
+                completion(nil)
+                return
+            }
+            // Updating after donation is what asks iOS to use the
+            // communication layout and sender avatar.
+            completion(try? content.updating(from: intent))
+        }
     }
 
     private static let maxAttachmentBytes = 1_500_000

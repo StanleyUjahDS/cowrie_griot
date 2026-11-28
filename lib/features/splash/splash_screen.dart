@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -74,6 +75,13 @@ class _SplashScreenState extends State<SplashScreen> {
       // 2. RUN FULL STARTUP (Session Restore + Profile Sync)
       // ----------------------------------------------------------
 
+      // Never leave the user staring at a spinner while a refresh endpoint is
+      // slow. The wallet and cached, wallet-matched profile are already local;
+      // the startup service continues its bounded sync in the background.
+      // Keep the user on the branded launch screen until the initial session
+      // and profile bootstrap has completed.  Entering the shell while those
+      // requests are still running caused a second, unrelated loader to flash
+      // inside the app.
       final success = await startupService.initialize();
 
       if (!mounted) return;
@@ -202,14 +210,23 @@ class _SplashScreenState extends State<SplashScreen> {
               // ==================================================
               // LOADER
               // ==================================================
-              SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  color: colorScheme.primary,
-                ),
-              ),
+              // The first-launch screen uses the Griot mark itself rather
+              // than a generic circular progress ring.  Circular progress
+              // remains reserved for an action that is actively submitting.
+              Image.asset(
+                    'assets/coins_logo/hbadger_loader.png',
+                    width: 46,
+                    height: 46,
+                    fit: BoxFit.contain,
+                  )
+                  .animate(onPlay: (controller) => controller.repeat())
+                  .scale(
+                    begin: const Offset(.9, .9),
+                    end: const Offset(1.05, 1.05),
+                    duration: 900.ms,
+                    curve: Curves.easeInOut,
+                  )
+                  .fadeIn(duration: 350.ms),
 
               const SizedBox(height: 48),
             ],

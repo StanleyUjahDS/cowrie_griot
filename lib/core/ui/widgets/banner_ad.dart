@@ -5,102 +5,31 @@ import '../../services/ad_service.dart';
 
 class GriotBannerAd extends StatefulWidget {
   const GriotBannerAd({super.key});
-
   @override
   State<GriotBannerAd> createState() => _GriotBannerAdState();
 }
 
 class _GriotBannerAdState extends State<GriotBannerAd> {
-  BannerAd? _bannerAd;
-  bool _isLoaded = false;
-
+  BannerAd? _ad;
   @override
-  void initState() {
-    super.initState();
-    AdService.instance.addListener(_onAdsReady);
-    _loadAd();
-  }
-
-  void _onAdsReady() {
-    if (!mounted || !AdService.instance.canRequestAds || _bannerAd != null) {
-      return;
-    }
-    _loadAd();
-  }
-
-  void _loadAd() {
-    if (!AdService.instance.canRequestAds) return;
-
-    _bannerAd = BannerAd(
+  void initState() { super.initState(); AdService.instance.addListener(_refresh); _refresh(); }
+  void _refresh() {
+    if (!mounted || !AdService.instance.canRequestAds || _ad != null) return;
+    final ad = BannerAd(
       adUnitId: AppConfig.bannerAdUnitId,
       size: AdSize.banner,
       request: const AdRequest(),
-      listener: BannerAdListener(
-        onAdLoaded: (ad) {
-          debugPrint('BannerAd loaded. Response: ${ad.responseInfo}');
-          if (!mounted) {
-            ad.dispose();
-            return;
-          }
-          setState(() {
-            _isLoaded = true;
-          });
-        },
-        onAdFailedToLoad: (ad, error) {
-          ad.dispose();
-          debugPrint('BannerAd failed to load: $error');
-        },
-        onAdImpression: (ad) {
-          debugPrint('BannerAd impression. Response: ${ad.responseInfo}');
-        },
-      ),
-    )..load();
+      listener: BannerAdListener(onAdFailedToLoad: (ad, error) { ad.dispose(); if (mounted) setState(() => _ad = null); }),
+    );
+    setState(() => _ad = ad);
+    ad.load();
   }
-
   @override
-  void dispose() {
-    AdService.instance.removeListener(_onAdsReady);
-    _bannerAd?.dispose();
-    super.dispose();
-  }
-
+  void dispose() { AdService.instance.removeListener(_refresh); _ad?.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) {
-    if (!AdService.instance.canRequestAds) return const SizedBox.shrink();
-
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-
-    // Dedicated Region for Ad Consistency
-    // This prevents UI jumping and ensures ads look the same everywhere.
-    return Container(
-      width: double.infinity,
-      height: 60, // Fixed dedicated height for standard banners
-      margin: const EdgeInsets.symmetric(vertical: 16),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerLow.withValues(
-          alpha: isDark ? 0.3 : 0.5,
-        ),
-        border: Border.symmetric(
-          horizontal: BorderSide(
-            color: colorScheme.outline.withValues(alpha: 0.08),
-            width: 1,
-          ),
-        ),
-      ),
-      child: _isLoaded && _bannerAd != null
-          ? SizedBox(
-              width: _bannerAd!.size.width.toDouble(),
-              height: _bannerAd!.size.height.toDouble(),
-              child: AdWidget(ad: _bannerAd!),
-            )
-          : Icon(
-              Icons.ads_click_rounded,
-              color: colorScheme.onSurface.withValues(alpha: 0.05),
-              size: 20,
-            ),
-    );
+    final ad = _ad;
+    if (!AdService.instance.canRequestAds || ad == null) return const SizedBox.shrink();
+    return SizedBox(width: ad.size.width.toDouble(), height: ad.size.height.toDouble(), child: AdWidget(ad: ad));
   }
 }

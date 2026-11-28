@@ -1,9 +1,13 @@
+import '../../../core/network/api_config.dart';
+
 enum MessageType {
   text,
   image,
   video,
   audio,
   file,
+  sticker,
+  gif,
   voice,
   location,
   contact,
@@ -90,7 +94,9 @@ class ChatMessage {
       type == MessageType.video ||
       type == MessageType.audio ||
       type == MessageType.voice ||
-      type == MessageType.file;
+      type == MessageType.file ||
+      type == MessageType.sticker ||
+      type == MessageType.gif;
 
   bool get isAudio => type == MessageType.audio || type == MessageType.voice;
 
@@ -109,6 +115,8 @@ class ChatMessage {
       MessageType.audio => 'Audio message',
       MessageType.voice => 'Voice message',
       MessageType.file => trimmed.isNotEmpty ? trimmed : 'File',
+      MessageType.sticker => 'Sticker',
+      MessageType.gif => 'GIF',
       MessageType.location => 'Location',
       MessageType.contact => 'Contact',
       MessageType.tip => 'Tip',
@@ -217,8 +225,10 @@ class ChatMessage {
               (json['created_at'] ?? json['createdAt']).toString(),
             ).toLocal()
           : DateTime.now(),
-      mediaUrl: json['mediaUrl'] ?? json['media_url'],
-      thumbnailUrl: json['thumbnailUrl'] ?? json['thumbnail_url'],
+      mediaUrl: _resolveMediaUrl(json['mediaUrl'] ?? json['media_url']),
+      thumbnailUrl: _resolveMediaUrl(
+        json['thumbnailUrl'] ?? json['thumbnail_url'],
+      ),
       replyToMessageId:
           (json['reply_to_message_id'] ?? json['replyToMessageId'])?.toString(),
       isEdited: json['isEdited'] == true || json['is_edited'] == true,
@@ -229,6 +239,15 @@ class ChatMessage {
           ? Map<String, dynamic>.from(json['tip_data'] ?? json['tipData'])
           : null,
     );
+  }
+
+  static String? _resolveMediaUrl(dynamic raw) {
+    final value = raw?.toString().trim();
+    if (value == null || value.isEmpty || value == 'null') return null;
+    if (value.startsWith('/')) {
+      return '${ApiConfig.baseUrl.replaceFirst(RegExp(r'/api/?$'), '')}$value';
+    }
+    return value;
   }
 
   // ==========================================================
@@ -280,6 +299,10 @@ class ChatMessage {
         return MessageType.contact;
       case 'file':
         return MessageType.file;
+      case 'sticker':
+        return MessageType.sticker;
+      case 'gif':
+        return MessageType.gif;
       case 'system':
         return MessageType.system;
       case 'tip':

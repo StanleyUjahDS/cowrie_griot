@@ -100,13 +100,31 @@ class PushNotificationService {
   Future<void> clearDeliveredNotifications() async {
     if (kIsWeb) return;
     try {
-      await const MethodChannel('griot/notifications').invokeMethod<void>(
-        'clearDeliveredNotifications',
-      );
+      await const MethodChannel(
+        'griot/notifications',
+      ).invokeMethod<void>('clearDeliveredNotifications');
     } on MissingPluginException {
       // Desktop/test targets do not provide the native notification bridge.
     } catch (error) {
-      debugPrint('PushNotifications: unable to clear delivered notifications: $error');
+      debugPrint(
+        'PushNotifications: unable to clear delivered notifications: $error',
+      );
+    }
+  }
+
+  Future<void> clearConversationNotifications(String conversationId) async {
+    if (kIsWeb || conversationId.trim().isEmpty) return;
+    try {
+      await const MethodChannel('griot/notifications').invokeMethod<void>(
+        'clearConversationNotifications',
+        <String, dynamic>{'conversationId': conversationId.trim()},
+      );
+    } on MissingPluginException {
+      // Native notification bridge is unavailable on desktop/test targets.
+    } catch (error) {
+      debugPrint(
+        'PushNotifications: unable to clear conversation notifications: $error',
+      );
     }
   }
 

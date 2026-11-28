@@ -79,11 +79,15 @@ class GriotNativeAdFactory(private val layoutInflater: LayoutInflater) : NativeA
         adView.findViewById<View>(R.id.ad_compact_spacer)?.visibility =
             if (compact) View.VISIBLE else View.GONE
         (adView.callToActionView as? Button)?.let {
-            if (nativeAd.callToAction == null) {
-                it.visibility = View.INVISIBLE
+            val callToAction = nativeAd.callToAction?.trim()
+            if (callToAction.isNullOrEmpty()) {
+                // CTA is an optional native asset. Never invent copy, but do
+                // remove the button completely when the mediated creative did
+                // not supply one so the remaining assets keep their spacing.
+                it.visibility = View.GONE
             } else {
                 it.visibility = View.VISIBLE
-                it.text = nativeAd.callToAction
+                it.text = callToAction
                 
                 // Programmatically create rounded background for CTA
                 val shape = GradientDrawable()

@@ -59,11 +59,11 @@ class AppConfig {
     if (Platform.isAndroid) {
       return _useTestAds
           ? 'ca-app-pub-3940256099942544/2247696110'
-          : 'ca-app-pub-8536613969303259/7226084945';
+          : 'ca-app-pub-8536613969303259/2711455014';
     } else if (Platform.isIOS) {
       return _useTestAds
           ? 'ca-app-pub-3940256099942544/3986624511'
-          : 'ca-app-pub-8536613969303259/9504588911';
+          : 'ca-app-pub-8536613969303259/6124086415';
     }
     return '';
   }

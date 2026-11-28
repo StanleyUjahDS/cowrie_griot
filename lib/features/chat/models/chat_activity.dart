@@ -52,8 +52,16 @@ class ChatActivity {
           ) ??
           DateTime.now(),
       relatedId: json['senderId']?.toString() ?? json['receiverId']?.toString(),
-      avatarUrl: (json['senderProfileUrl'] ?? json['sender_avatar_url'])
-          ?.toString(),
+      avatarUrl:
+          (json['senderProfileUrl'] ??
+                  json['sender_profile_url'] ??
+                  json['senderAvatarUrl'] ??
+                  json['sender_avatar_url'] ??
+                  json['senderProfileImageUrl'] ??
+                  json['sender_profile_image_url'] ??
+                  json['avatarUrl'] ??
+                  json['avatar_url'])
+              ?.toString(),
     );
   }
 }

@@ -23,7 +23,6 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
   String? _lastRoutePath;
   int? _lastNavTapIndex;
   DateTime? _lastNavTapAt;
-  DateTime? _lastDoubleActionAt;
 
   void _dismissTransientInput() {
     // A focused field can outlive a child route in the indexed shell. If it
@@ -45,7 +44,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
     final isDoubleTap =
         _lastNavTapIndex == index &&
         _lastNavTapAt != null &&
-        now.difference(_lastNavTapAt!) <= const Duration(milliseconds: 650);
+        now.difference(_lastNavTapAt!) <= const Duration(milliseconds: 900);
     _lastNavTapIndex = index;
     _lastNavTapAt = now;
     _dismissTransientInput();
@@ -57,18 +56,11 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
       // A single tap on the active destination is intentionally a no-op.
       // Return-to-top and refresh are reserved for a deliberate double tap.
       if (!isDoubleTap) return;
-      // Four rapid taps should not be interpreted as two refresh gestures.
-      if (_lastDoubleActionAt != null &&
-          now.difference(_lastDoubleActionAt!) <
-              const Duration(milliseconds: 900)) {
-        return;
-      }
-      _lastDoubleActionAt = now;
+      // Emit immediately while the active branch's controller is mounted.
+      // Waiting for a post-frame callback made the second tap appear ignored
+      // when the shell was already at the branch root or rebuilding.
+      NavigationScrollService.instance.refreshAndScrollToTop(index);
       widget.navigationShell.goBranch(index, initialLocation: true);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        NavigationScrollService.instance.refreshAndScrollToTop(index);
-      });
       return;
     }
 
@@ -228,7 +220,15 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                                       horizontal: 2,
                                       vertical: 4,
                                     ),
-                                    duration: const Duration(milliseconds: 400),
+                                    // GNav ignores taps while its animation is
+                                    // running. At 400 ms this swallowed the
+                                    // second tap of a normal double tap, so
+                                    // users needed three or four presses before
+                                    // refresh/scroll-to-top fired. Keep the
+                                    // visual transition smooth but short
+                                    // enough for the shell's single double-tap
+                                    // handler to receive both taps.
+                                    duration: const Duration(milliseconds: 160),
                                     tabBackgroundColor: primary.withValues(
                                       alpha: 0.2,
                                     ),

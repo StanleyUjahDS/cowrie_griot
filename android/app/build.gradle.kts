@@ -20,6 +20,15 @@ android {
     compileSdk = 37
     ndkVersion = "28.2.13676358"
 
+    // Some bundled third-party native libraries (notably ZEGO) do not expose
+    // strip-compatible symbols. Keep their symbols in the bundle so Gradle
+    // can package the release AAB instead of failing during stripDebugSymbols.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -78,4 +87,7 @@ dependencies {
     // is running, so this app module must compile against Firebase Messaging
     // directly (the Flutter plugin dependency is not exposed to Kotlin).
     implementation("com.google.firebase:firebase-messaging:24.1.2")
+    implementation("com.google.android.gms:play-services-appset:16.0.2")
+    implementation("com.google.android.gms:play-services-ads-identifier:18.2.0")
+    implementation("com.google.android.gms:play-services-basement:18.3.0")
 }

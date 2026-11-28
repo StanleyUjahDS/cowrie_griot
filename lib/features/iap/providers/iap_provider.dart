@@ -30,7 +30,7 @@ class IapProvider extends ChangeNotifier {
   bool _isStoreAvailable = false;
   bool _isLoading = true;
   bool _isVerifying = false;
-  bool _initialStoreRestoreRequested = false;
+  bool _restoreInFlight = false;
   String? _error;
   final Map<String, PurchaseDetails> _pendingVerifications = {};
   final Set<String> _verificationInFlight = {};
@@ -102,14 +102,11 @@ class IapProvider extends ChangeNotifier {
               .where((product) => goldProductIds.contains(product.id))
               .toList();
           _products.sort((a, b) => a.id.contains('monthly') ? -1 : 1);
-          if ((Platform.isIOS || Platform.isAndroid) &&
-              !_initialStoreRestoreRequested) {
-            _initialStoreRestoreRequested = true;
-            // Store restores replay existing transactions to purchaseStream,
-            // allowing the backend to re-verify subscribers after an update
-            // or reinstall.
-            unawaited(_restoreStorePurchases());
-          }
+          // Do not automatically call restorePurchases during startup. On
+          // Android this can reopen the Play account-authentication sheet on
+          // every refresh, and on iOS it can repeatedly invoke StoreKit sync.
+          // The backend entitlement is the source of truth on startup; a
+          // restore is only initiated by the user's explicit button.
         }
       } else {
         _handleStoreFailure('The app store is unavailable.');
@@ -183,7 +180,11 @@ class IapProvider extends ChangeNotifier {
     try {
       await _iap.buyConsumable(
         purchaseParam: PurchaseParam(productDetails: product),
-        autoConsume: true,
+        // The backend verifies the Play token and consumes it only after the
+        // Gold ledger transaction commits. Keeping this false prevents a
+        // client-side consume from racing verification and losing a paid
+        // purchase when the API is temporarily unavailable.
+        autoConsume: false,
       );
     } catch (e) {
       _error = e.toString();
@@ -193,23 +194,11 @@ class IapProvider extends ChangeNotifier {
 
   Future<void> _restoreStorePurchases({bool bestEffort = true}) async {
     try {
-      if (Platform.isIOS && !bestEffort) {
-        // StoreKit 2 can keep the transaction on the App Store while the
-        // local queue is stale. Only an explicit user-initiated restore may
-        // synchronise with Apple: calling sync() during every app startup
-        // repeatedly opens the Apple ID sign-in prompt.
-        final addition = _iap
-            .getPlatformAddition<InAppPurchaseStoreKitPlatformAddition>();
-        try {
-          await addition.sync();
-        } catch (error) {
-          // A StoreKit sync failure must not prevent the normal restore queue
-          // from replaying the purchase.
-          debugPrint(
-            'IAP: StoreKit sync failed; continuing with restore: $error',
-          );
-        }
-      }
+      // restorePurchases() is the single user-initiated StoreKit restore
+      // operation. Calling StoreKit sync() first causes a second Apple ID
+      // authentication prompt on some iOS versions and can leave the user in
+      // a password loop. The restored transaction is delivered through the
+      // purchase stream and is verified below.
       await _iap.restorePurchases();
     } catch (error) {
       // Startup restore is best-effort. An explicit restore call rethrows so
@@ -220,6 +209,8 @@ class IapProvider extends ChangeNotifier {
   }
 
   Future<void> restorePurchases() async {
+    if (_restoreInFlight) return;
+    _restoreInFlight = true;
     _isLoading = true;
     _error = null;
     notifyListeners();
@@ -241,6 +232,7 @@ class IapProvider extends ChangeNotifier {
     } catch (e) {
       _error = e.toString();
     } finally {
+      _restoreInFlight = false;
       _isLoading = false;
       notifyListeners();
     }
@@ -379,42 +371,36 @@ class IapProvider extends ChangeNotifier {
       String? originalTransactionId;
 
       if (Platform.isIOS) {
-        // StoreKit 2 exposes a JWS transaction in serverVerificationData,
-        // while Apple's legacy verifyReceipt endpoint expects the refreshed
-        // base64 app receipt. Always refresh it before sending to the API.
-        final addition = _iap
-            .getPlatformAddition<InAppPurchaseStoreKitPlatformAddition>();
-        final refreshed = await addition.refreshPurchaseVerificationData();
-        final refreshedVerification =
-            refreshed?.serverVerificationData.trim() ?? '';
-        final purchaseVerification = purchase
-            .verificationData
-            .serverVerificationData
-            .trim();
         // StoreKit 1 exposes the base64 app receipt through local verification
-        // data. Keep it as a final fallback for devices where the refreshed
-        // receipt has not populated the server field yet.
+        // data. Prefer it because it does not initiate an Apple ID prompt.
         final localVerification = purchase
             .verificationData
             .localVerificationData
+            .trim();
+        final purchaseVerification = purchase
+            .verificationData
+            .serverVerificationData
             .trim();
         // The current backend uses Apple's verifyReceipt endpoint, which
         // expects the base64 app receipt. StoreKit 2 may expose a JWS in
         // serverVerificationData instead; never send that JWS to the legacy
         // endpoint (Apple returns status 21002). Prefer the non-JWS receipt
-        // candidate and retain JWS only as a final compatibility fallback.
-        final candidates = <String>[
-          localVerification,
-          refreshedVerification,
-          purchaseVerification,
-        ];
-        receipt = candidates.firstWhere(
-          (value) => value.trim().isNotEmpty && !_looksLikeJws(value),
-          orElse: () => candidates.firstWhere(
-            (value) => value.trim().isNotEmpty,
-            orElse: () => '',
-          ),
-        );
+        // candidate. Refresh is only needed when StoreKit did not provide a
+        // local receipt at all; doing it unconditionally causes repeated
+        // authentication prompts during restore.
+        receipt = localVerification;
+        if (receipt.isEmpty) {
+          final addition = _iap
+              .getPlatformAddition<InAppPurchaseStoreKitPlatformAddition>();
+          final refreshed = await addition.refreshPurchaseVerificationData();
+          final refreshedVerification =
+              refreshed?.localVerificationData.trim() ?? '';
+          final serverVerification =
+              refreshed?.serverVerificationData.trim() ?? purchaseVerification;
+          receipt = !_looksLikeJws(refreshedVerification)
+              ? refreshedVerification
+              : (!_looksLikeJws(serverVerification) ? serverVerification : '');
+        }
         if (purchase is AppStorePurchaseDetails) {
           originalTransactionId = purchase
               .skPaymentTransaction

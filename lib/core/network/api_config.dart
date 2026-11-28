@@ -596,6 +596,9 @@ class ApiConfig {
   static String messagingConversationById(String conversationId) =>
       '$messagingBase/conversations/$conversationId';
 
+  static String messagingConversationNotifications(String conversationId) =>
+      '$messagingBase/conversations/$conversationId/notifications';
+
   static String messagingGroupById(String conversationId) =>
       '$messagingGroups/$conversationId';
 
@@ -604,6 +607,9 @@ class ApiConfig {
 
   static String messagingGroupJoin(String conversationId) =>
       '$messagingGroups/$conversationId/join';
+
+  static String messagingGroupJoinRequests(String conversationId) =>
+      '$messagingGroups/$conversationId/join-requests';
 
   static String messagingGroupMembers(String conversationId) =>
       '$messagingGroups/$conversationId/members';

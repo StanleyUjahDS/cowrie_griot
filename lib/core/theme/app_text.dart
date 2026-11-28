@@ -92,4 +92,31 @@ class AppText {
     fontSize: 16,
     fontWeight: FontWeight.w600,
   );
+
+  // Social surfaces: restrained weights and comfortable scanning rhythm.
+  static const TextStyle socialName = TextStyle(
+    fontSize: 15.5,
+    fontWeight: FontWeight.w600,
+    letterSpacing: -.1,
+  );
+
+  static const TextStyle socialMeta = TextStyle(
+    fontSize: 12,
+    fontWeight: FontWeight.w400,
+    height: 1.2,
+    letterSpacing: .05,
+  );
+
+  static const TextStyle socialBody = TextStyle(
+    fontSize: 16,
+    fontWeight: FontWeight.w400,
+    height: 1.45,
+    letterSpacing: -.05,
+  );
+
+  static const TextStyle socialAction = TextStyle(
+    fontSize: 11.5,
+    fontWeight: FontWeight.w600,
+    letterSpacing: .05,
+  );
 }

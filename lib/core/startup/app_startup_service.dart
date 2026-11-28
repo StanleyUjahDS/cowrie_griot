@@ -52,15 +52,34 @@ class AppStartupService {
       // Deep-link setup must never hold the splash screen hostage.
       unawaited(DeepLinkService.instance.initialize());
 
-      // Do not hydrate the visible profile from the global cache before the
-      // current wallet/session is verified. That cache may belong to another
-      // wallet or to the previous backend environment.
+      // The local profile cache is wallet-scoped and is used only as an
+      // immediate offline fallback. A successful server response below
+      // remains authoritative and replaces it.
 
       // 1. Sync Auth State (Storage -> Memory)
       await _authController.restoreSession();
 
+      // Hydrate the wallet-scoped local profile before any network request.
+      // This keeps the shell usable when the API is slow or temporarily
+      // unavailable; a successful server response below will replace it.
+      final localWalletAddress = await _authSessionService
+          .getLocalWalletAddress();
+      await _userProvider.loadLocalUser(
+        expectedWalletAddress: localWalletAddress,
+      );
+
       // 2. Restore Session (Network Check/Refresh)
-      AuthSessionStatus status = await _authSessionService.restoreSession();
+      AuthSessionStatus status = await _authSessionService
+          .restoreSession()
+          .timeout(
+            const Duration(seconds: 8),
+            onTimeout: () {
+              debugPrint(
+                'AppStartup: Session restore timed out; entering offline mode.',
+              );
+              return AuthSessionStatus.offline;
+            },
+          );
 
       if (status == AuthSessionStatus.needsRegistration) {
         debugPrint('AppStartup: Identity missing. Redirection required.');
@@ -72,9 +91,12 @@ class AppStartupService {
       if (status == AuthSessionStatus.authenticated) {
         debugPrint('AppStartup: Authenticated. Syncing profile...');
         try {
-          // The server is authoritative. Do not show a cached profile while
-          // validating a token that may have been issued by another backend.
-          await _userProvider.loadUser(useCachedFallback: false);
+          // Keep cached profile data visible while the server refreshes it.
+          // A bounded refresh prevents a slow API from holding the splash
+          // screen indefinitely.
+          await _userProvider
+              .loadUser(useCachedFallback: false)
+              .timeout(const Duration(seconds: 6));
           unawaited(_userPreferenceProvider.loadPreferences());
 
           final accessToken = await _authSessionService.getAccessToken();
@@ -82,8 +104,16 @@ class AppStartupService {
             _messagingProvider.initSocket(accessToken);
           }
 
-          // Warm data in the background. Navigation must not wait for APIs.
-          unawaited(_warmAppData());
+          // Warm the initial shell data before navigation. This keeps the
+          // branded splash as the single startup loading state instead of
+          // entering the app and showing a second conversation spinner.
+          try {
+            await _warmAppData().timeout(const Duration(seconds: 12));
+          } on TimeoutException {
+            debugPrint(
+              'AppStartup: Initial data warm-up timed out; using cached data.',
+            );
+          }
 
           unawaited(PushNotificationService.instance.syncTokenWithBackend());
           unawaited(_messagingProvider.loadBlocks());

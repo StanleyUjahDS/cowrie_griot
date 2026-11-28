@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/messaging_provider.dart';
 import '../../users/models/user_model.dart';
-import '../../../core/ui/widgets/griot_loader.dart';
 import '../../../core/ui/widgets/griot_bottom_sheet.dart';
 import '../../../core/ui/widgets/griot_plus_badge.dart';
 import '../../../core/ui/widgets/griot_pioneer_badge.dart';
 import '../../../core/ui/widgets/griot_avatar.dart';
+import 'chat_loading.dart';
 
 class FriendSelectorSheet extends StatefulWidget {
   final List<String> initialSelectedIds;
@@ -162,7 +162,7 @@ class _FriendSelectorSheetState extends State<FriendSelectorSheet> {
               child: Consumer<MessagingProvider>(
                 builder: (context, provider, child) {
                   if (provider.isLoadingFriends && provider.friends.isEmpty) {
-                    return const Center(child: GriotLoader());
+                    return const ChatLoading();
                   }
 
                   final filteredFriends = provider.friends.where((f) {

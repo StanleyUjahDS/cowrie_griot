@@ -45,6 +45,32 @@ end
 
 
 post_install do |installer|
+  # ZEGO's iOS Flutter handler historically chooses the first embedded
+  # `.appex` when it opens RPSystemBroadcastPickerView. Griot embeds three
+  # extensions, so that order is not stable and can select the share or
+  # notification extension instead of ReplayKit. Pin it to the actual
+  # screen-broadcast target before CocoaPods compiles the handler.
+  zego_handler = File.expand_path(
+    '.symlinks/plugins/zego_express_engine/ios/Classes/internal/ZegoExpressEngineMethodHandler.m',
+    __dir__,
+  )
+  if File.file?(zego_handler)
+    source = File.read(zego_handler)
+    marker = 'GriotScreenBroadcastExtension.appex'
+    unless source.include?(marker)
+      original = 'NSArray *bundlePathArray = [[NSBundle mainBundle] pathsForResourcesOfType:@"appex" inDirectory:@"PlugIns"];'
+      replacement = <<~OBJC.chomp
+        NSArray *bundlePathArray = [[NSBundle mainBundle] pathsForResourcesOfType:@"appex" inDirectory:@"PlugIns"];
+                    bundlePathArray = [bundlePathArray filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *path, NSDictionary *bindings) {
+                        return [path.lastPathComponent isEqualToString:@"GriotScreenBroadcastExtension.appex"];
+                    }]];
+      OBJC
+      if source.include?(original)
+        File.write(zego_handler, source.sub(original, replacement))
+      end
+    end
+  end
+
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
 

@@ -1,5 +1,8 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/ui/widgets/griot_branded_container.dart';
 import '../../../core/ui/widgets/griot_avatar.dart';
@@ -8,6 +11,8 @@ import '../../../core/ui/widgets/griot_pioneer_badge.dart';
 import '../../../core/ui/widgets/branded_native_ad_card.dart';
 import '../../../core/theme/app_text.dart';
 import '../services/messaging_api_service.dart';
+import '../../users/services/user_api_service.dart';
+import '../../../core/services/deep_link_service.dart';
 
 /// One scroll contract for Camp surfaces. Keeping the parent physics explicit
 /// prevents the feed, profile and reader from feeling like three different
@@ -28,6 +33,39 @@ String formatTaleViewCount(int count) {
     return '${(safe / 1000).toStringAsFixed(safe % 1000 == 0 ? 0 : 1)}K';
   }
   return '$safe';
+}
+
+/// Shared analytics row used by the feed, Camp Profile and dedicated reader.
+/// Keeping the icon, wording and spacing identical makes the card hierarchy
+/// predictable while still showing zero views rather than hiding the metric.
+class CampTaleViewCount extends StatelessWidget {
+  const CampTaleViewCount({super.key, required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          Icons.visibility_outlined,
+          size: 15,
+          color: colors.onSurfaceVariant,
+        ),
+        const SizedBox(width: 5),
+        Text(
+          '${formatTaleViewCount(count)} ${count == 1 ? 'view' : 'views'}',
+          style: TextStyle(
+            color: colors.onSurfaceVariant,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// Shared visual primitives for every Tale surface in Griot Camp.
@@ -55,7 +93,10 @@ class CampTaleCardSurface extends StatelessWidget {
       padding: padding,
       borderRadius: 18,
       blurSigma: 0,
-      showShadow: false,
+      // Feed cards previously relied almost entirely on their border, which
+      // made adjacent Tales visually merge together. Keep the shared surface
+      // treatment, but give it a restrained lift from the page.
+      showShadow: true,
       backgroundColor: colors.surface,
       borderGradient: LinearGradient(
         begin: Alignment.topCenter,
@@ -390,6 +431,13 @@ class CampTaleCommentSurface extends StatelessWidget {
         ),
         borderRadius: BorderRadius.circular(reply ? 14 : 18),
         border: Border.all(color: colors.outlineVariant.withValues(alpha: .38)),
+        boxShadow: [
+          BoxShadow(
+            color: colors.shadow.withValues(alpha: reply ? .10 : .16),
+            blurRadius: reply ? 8 : 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Padding(padding: padding, child: child),
     );
@@ -768,11 +816,136 @@ class CampTaleText extends StatefulWidget {
 
 class _CampTaleTextState extends State<CampTaleText> {
   bool _expanded = false;
+  final List<TapGestureRecognizer> _mentionRecognizers = [];
 
   @override
   void didUpdateWidget(covariant CampTaleText oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.text != widget.text) _expanded = false;
+  }
+
+  @override
+  void dispose() {
+    for (final recognizer in _mentionRecognizers) {
+      recognizer.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _openMention(BuildContext context, String username) async {
+    try {
+      final result = await context.read<UserApiService>().searchUsers(
+        username,
+        limit: 8,
+      );
+      final users = result['users'];
+      if (!context.mounted || users is! List) return;
+      final user = users.cast<dynamic>().firstWhere(
+        (candidate) =>
+            candidate.username?.toString().toLowerCase() ==
+            username.toLowerCase(),
+        orElse: () => users.isEmpty ? null : users.first,
+      );
+      if (user != null && context.mounted) {
+        context.push('/user/profile', extra: user);
+      }
+    } catch (_) {
+      // A stale mention should remain readable even if the profile lookup is
+      // temporarily unavailable.
+    }
+  }
+
+  Future<void> _openUrl(String value) async {
+    final cleaned = value.replaceFirst(RegExp(r'[.,!?;:)\]}]+$'), '');
+    final uri = Uri.tryParse(cleaned);
+    if (uri == null) return;
+    final host = uri.host.toLowerCase();
+    final internal =
+        (host == 'griot.network' || host == 'www.griot.network') &&
+        (uri.path.startsWith('/tale') ||
+            uri.path.startsWith('/profile/') ||
+            uri.path.startsWith('/camp/profile/') ||
+            uri.path.startsWith('/campfire/') ||
+            uri.path.startsWith('/campfires/') ||
+            uri.path.startsWith('/group/') ||
+            uri.path.startsWith('/circle/') ||
+            uri.path.startsWith('/channel/') ||
+            uri.path.startsWith('/join') ||
+            uri.path.startsWith('/plus'));
+    if (internal) {
+      await DeepLinkService.instance.handleUri(
+        uri.replace(host: 'griot.network'),
+      );
+    } else {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  void _openHashtag(BuildContext context, String hashtag) {
+    // Camp is the canonical discovery surface for tags. Keep the tap inside
+    // Griot; the feed can then be filtered without sending the reader to a
+    // browser or treating the tag as ordinary text.
+    context.push('/campfires');
+  }
+
+  InlineSpan _buildTextSpan(BuildContext context, TextStyle style) {
+    final matches = RegExp(
+      r'(https?://[^\s<]+|(?<![A-Za-z0-9_])@[A-Za-z0-9_.-]{2,32}|(?<![A-Za-z0-9_])#[A-Za-z0-9_]{2,64})',
+      caseSensitive: false,
+    ).allMatches(widget.text).toList();
+    if (matches.isEmpty) return TextSpan(text: widget.text, style: style);
+    _mentionRecognizers
+      ..forEach((recognizer) => recognizer.dispose())
+      ..clear();
+    final children = <InlineSpan>[];
+    var lastEnd = 0;
+    for (final match in matches) {
+      if (match.start > lastEnd) {
+        children.add(
+          TextSpan(text: widget.text.substring(lastEnd, match.start)),
+        );
+      }
+      final token = match.group(0)!;
+      final isUrl =
+          token.toLowerCase().startsWith('http://') ||
+          token.toLowerCase().startsWith('https://');
+      final isHashtag = !isUrl && token.startsWith('#');
+      final username = isUrl || isHashtag ? null : token.substring(1);
+      final isTag = isHashtag || username != null;
+      final recognizer = TapGestureRecognizer()
+        ..onTap = isUrl
+            ? () => _openUrl(token)
+            : isHashtag
+            ? () => _openHashtag(context, token.substring(1))
+            : () => _openMention(context, username!);
+      _mentionRecognizers.add(recognizer);
+      children.add(
+        TextSpan(
+          text: token,
+          style: style.copyWith(
+            color: isTag
+                ? Theme.of(context).colorScheme.tertiary
+                : Theme.of(context).colorScheme.primary,
+            fontWeight: isTag ? FontWeight.w800 : FontWeight.w700,
+            fontStyle: isTag ? FontStyle.italic : FontStyle.normal,
+            // Tags remain tappable and recognizable without looking like a
+            // raw URL. Links keep their normal underline below.
+            decoration: isTag
+                ? TextDecoration.none
+                : TextDecoration.underline,
+            backgroundColor: isTag
+                ? Theme.of(context).colorScheme.tertiary.withValues(alpha: 0.14)
+                : null,
+          ),
+          recognizer: recognizer,
+        ),
+      );
+      lastEnd = match.end;
+    }
+    if (lastEnd < widget.text.length) {
+      children.add(TextSpan(text: widget.text.substring(lastEnd)));
+    }
+    return TextSpan(style: style, children: children);
   }
 
   @override
@@ -799,8 +972,8 @@ class _CampTaleTextState extends State<CampTaleText> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                widget.text,
+              Text.rich(
+                _buildTextSpan(context, style),
                 style: style,
                 maxLines: _expanded ? null : 6,
                 overflow: _expanded ? TextOverflow.clip : TextOverflow.ellipsis,

@@ -66,6 +66,31 @@ class MessagingApiService {
     return Conversation.fromJson(Map<String, dynamic>.from(_getData(response)));
   }
 
+  Future<Map<String, dynamic>> getConversationNotificationSettings(
+    String conversationId,
+  ) async {
+    final response = await _apiClient.get(
+      ApiConfig.messagingConversationNotifications(conversationId),
+      forceRefresh: true,
+    );
+    return Map<String, dynamic>.from(_getData(response) as Map);
+  }
+
+  Future<Map<String, dynamic>> updateConversationNotificationSettings(
+    String conversationId, {
+    required bool muted,
+    DateTime? mutedUntil,
+  }) async {
+    final response = await _apiClient.patch(
+      ApiConfig.messagingConversationNotifications(conversationId),
+      body: {
+        'muted': muted,
+        'mutedUntil': mutedUntil?.toUtc().toIso8601String(),
+      },
+    );
+    return Map<String, dynamic>.from(_getData(response) as Map);
+  }
+
   Future<ChatUser> getOtherDirectUser(String conversationId) async {
     final response = await _apiClient.get(
       ApiConfig.messagingDirectOtherUser(conversationId),
@@ -403,7 +428,14 @@ class MessagingApiService {
       List<dynamic>? findItems(dynamic value, {int depth = 0}) {
         if (value is List) return List<dynamic>.from(value);
         if (value is! Map || depth > 4) return null;
-        for (final key in const ['items', 'tales', 'results', 'parts']) {
+        for (final key in const [
+          'items',
+          'tales',
+          'results',
+          'parts',
+          'rows',
+          'records',
+        ]) {
           final found = findItems(value[key], depth: depth + 1);
           if (found != null) return found;
         }
@@ -493,6 +525,23 @@ class MessagingApiService {
   }
 
   Future<Map<String, dynamic>> getTale(String taleId) async {
+    Map<String, dynamic> unwrapTale(dynamic value) {
+      if (value is! Map) return <String, dynamic>{};
+      final map = Map<String, dynamic>.from(value);
+      // Keep this tolerant of both the current API envelope and older
+      // deployments that wrapped a public Tale under data/tale/result/item.
+      if (map['id'] != null ||
+          map['content'] != null ||
+          map['author'] != null) {
+        return map;
+      }
+      for (final key in const ['tale', 'result', 'item', 'data']) {
+        final nested = unwrapTale(map[key]);
+        if (nested.isNotEmpty) return nested;
+      }
+      return map;
+    }
+
     dynamic response;
     try {
       response = await _apiClient.get(
@@ -501,10 +550,8 @@ class MessagingApiService {
       );
       final authenticatedData = _getData(response);
       if (authenticatedData is Map && authenticatedData.isNotEmpty) {
-        final map = Map<String, dynamic>.from(authenticatedData);
-        final nested = map['tale'] ?? map['data'];
-        if (nested is Map) return Map<String, dynamic>.from(nested);
-        return map;
+        final map = unwrapTale(authenticatedData);
+        if (map.isNotEmpty) return map;
       }
     } catch (_) {
       // Fall through to the public endpoint. Shared Tale links and public
@@ -516,11 +563,7 @@ class MessagingApiService {
       forceRefresh: true,
     );
     final data = _getData(response);
-    if (data is! Map) return <String, dynamic>{};
-    final map = Map<String, dynamic>.from(data);
-    final nested = map['tale'] ?? map['data'];
-    if (nested is Map) return Map<String, dynamic>.from(nested);
-    return map;
+    return unwrapTale(data);
   }
 
   Future<void> deleteTale(String taleId) async {
@@ -675,9 +718,20 @@ class MessagingApiService {
         .toList();
   }
 
-  Future<void> joinCampfire(String id) async {
+  Future<String?> joinCampfire(String id) async {
     try {
-      await _apiClient.post(ApiConfig.messagingCampfireJoin(id));
+      final response = await _apiClient.post(
+        ApiConfig.messagingCampfireJoin(id),
+      );
+      if (response is Map) {
+        final data = response['data'];
+        if (data is Map) {
+          final resolved = data['spaceId'] ?? data['space_id'];
+          final value = resolved?.toString().trim();
+          if (value != null && value.isNotEmpty) return value;
+        }
+      }
+      return id;
     } on ApiException catch (error) {
       // Creation may already insert the host as a participant. Treat that
       // duplicate membership response as success so the creator can still
@@ -688,6 +742,7 @@ class MessagingApiService {
           message.contains('already a participant') ||
           message.contains('already in');
       if (!alreadyJoined) rethrow;
+      return id;
     }
   }
 
@@ -804,6 +859,22 @@ class MessagingApiService {
       ApiConfig.messagingGroupJoin(conversationId),
     );
     _checkSuccess(response);
+  }
+
+  Future<List<Map<String, dynamic>>> getGroupJoinRequests(
+    String conversationId,
+  ) async {
+    final response = await _apiClient.get(
+      ApiConfig.messagingGroupJoinRequests(conversationId),
+      forceRefresh: true,
+    );
+    final data = _getData(response);
+    return data is List
+        ? data
+              .whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item))
+              .toList()
+        : const [];
   }
 
   Future<List<Conversation>> discoverGroups(

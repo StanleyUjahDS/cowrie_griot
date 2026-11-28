@@ -2,10 +2,13 @@
 
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_config.dart';
+import '../../../core/network/api_exception.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/user_model.dart';
 
 class UserApiService {
+  static const _campInterestsCacheKey = 'griot_camp_interests_cache_v1';
   static const Set<String> _preferenceKeys = {
     'push_notifications',
     'chat_notifications',
@@ -210,24 +213,45 @@ class UserApiService {
   }
 
   Future<List<String>> getCampInterests() async {
-    final response = await _apiClient.get(ApiConfig.campInterests);
-    final data = _getData(response);
-    final interests = data is Map ? data['interests'] : data;
-    return interests is List
-        ? interests.map((value) => value.toString()).toList(growable: false)
-        : const [];
+    try {
+      final response = await _apiClient.get(ApiConfig.campInterests);
+      final data = _getData(response);
+      final interests = data is Map ? data['interests'] : data;
+      final values = interests is List
+          ? interests.map((value) => value.toString()).toList(growable: false)
+          : const <String>[];
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_campInterestsCacheKey, values);
+      return values;
+    } on ApiException catch (error) {
+      // Older deployments may not have the Camp interests route yet. Keep
+      // personalisation usable from the local cache until the API is updated.
+      if (error.statusCode != 404 && error.statusCode != 405) rethrow;
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getStringList(_campInterestsCacheKey) ?? const [];
+    }
   }
 
   Future<List<String>> updateCampInterests(List<String> interests) async {
-    final response = await _apiClient.put(
-      ApiConfig.campInterests,
-      body: {'interests': interests},
-    );
-    final data = _getData(response);
-    final values = data is Map ? data['interests'] : data;
-    return values is List
-        ? values.map((value) => value.toString()).toList(growable: false)
-        : const [];
+    try {
+      final response = await _apiClient.put(
+        ApiConfig.campInterests,
+        body: {'interests': interests},
+      );
+      final data = _getData(response);
+      final values = data is Map ? data['interests'] : data;
+      final result = values is List
+          ? values.map((value) => value.toString()).toList(growable: false)
+          : const <String>[];
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_campInterestsCacheKey, result);
+      return result;
+    } on ApiException catch (error) {
+      if (error.statusCode != 404 && error.statusCode != 405) rethrow;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_campInterestsCacheKey, interests);
+      return List<String>.from(interests);
+    }
   }
 
   // ==========================================================

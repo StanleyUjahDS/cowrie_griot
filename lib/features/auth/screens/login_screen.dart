@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/ui/widgets/griot_branded_container.dart';
+import '../../../core/ui/widgets/griot_loader.dart';
 import '../../../core/services/notification_service.dart';
 import '../services/auth_session_service.dart';
 import '../auth_controller.dart';
@@ -56,7 +57,7 @@ class _LoginScreenState extends State<LoginScreen> {
     if (_checkingWallet) {
       return const Scaffold(
         backgroundColor: Colors.transparent,
-        body: Center(child: CircularProgressIndicator()),
+        body: Center(child: GriotLoader(size: 46)),
       );
     }
 

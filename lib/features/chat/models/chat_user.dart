@@ -160,6 +160,8 @@ class ChatUser {
         json['profileUrl'] ??
             json['avatarUrl'] ??
             json['profile_url'] ??
+            json['profileImageUrl'] ??
+            json['profile_image_url'] ??
             json['avatar_url'] ??
             json['other_avatar_url'] ??
             json['otherAvatarUrl'] ??
@@ -167,10 +169,17 @@ class ChatUser {
             json['otherProfileUrl'] ??
             json['author_avatar_url'] ??
             json['authorAvatarUrl'] ??
+            json['author_profile_image_url'] ??
+            json['authorProfileImageUrl'] ??
+            json['senderAvatarUrl'] ??
             json['sender_avatar_url'] ??
             json['senderProfileUrl'] ??
+            json['senderProfileImageUrl'] ??
+            json['sender_profile_image_url'] ??
             json['receiver_avatar_url'] ??
-            json['receiverProfileUrl'],
+            json['receiverProfileUrl'] ??
+            json['receiverAvatarUrl'] ??
+            json['receiverProfileImageUrl'],
       ),
       bio:
           (json['bio'] ??

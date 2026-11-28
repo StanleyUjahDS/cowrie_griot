@@ -1,10 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform;
 import '../../../core/ui/dialogs/griot_confirm_dialog.dart';
 import '../../../core/router/app_router.dart';
 import 'package:provider/provider.dart';
@@ -32,8 +31,6 @@ import '../widgets/camp_tip_sheet.dart';
 import '../widgets/chatting/reply_swipe.dart';
 
 enum _VideoThumbnailCorner { topLeft, topRight, bottomLeft, bottomRight }
-
-enum _ScreenShareMode { systemPicker, entireScreen, griotOnly }
 
 extension on _VideoThumbnailCorner {
   bool get isLeft =>
@@ -101,6 +98,10 @@ class _CallScreenState extends State<CallScreen> {
   bool _sharingLink = false;
   bool _screenSharing = false;
   final Set<String> _remoteScreenSharing = <String>{};
+  // ReplayKit replaces the host stream. Its state command can arrive before
+  // the replacement stream's room-add event, so retain the sender state until
+  // that event arrives and the remote canvas can be created.
+  final Set<String> _pendingRemoteScreenShareUsers = <String>{};
   String _localDisplayName = 'You';
   String _remoteDisplayName = '';
   String? _remoteAvatarUrl;
@@ -109,6 +110,8 @@ class _CallScreenState extends State<CallScreen> {
   final Map<String, double> _remoteSoundLevels = <String, double>{};
   final Map<String, bool> _remoteMuted = <String, bool>{};
   String? _publishedStreamId;
+  String? _screenShareHostStreamId;
+  String? _sessionUserId;
   bool _campfireCanPublish = true;
   bool _campfireL3Enabled = false;
   static const _callReactionChoices = ['👏', '❤️', '🔥', '😂', '🎉', '👍'];
@@ -235,6 +238,7 @@ class _CallScreenState extends State<CallScreen> {
   Timer? _participantRefreshDebounce;
   Timer? _participantRefreshTimer;
   Timer? _callHeartbeatTimer;
+  Timer? _callStatusTimer;
   Timer? _soundLevelFrameTimer;
   double? _pendingLocalSoundLevel;
   final Map<String, double> _pendingRemoteSoundLevels = <String, double>{};
@@ -334,7 +338,26 @@ class _CallScreenState extends State<CallScreen> {
       return;
     }
     _terminalCallIds.add(eventCallId);
-    if (eventCallId != _callId) return;
+    // During the initial token exchange the authoritative call id may not
+    // have been copied into the owner yet.  A direct room is unique to this
+    // call, so accept a matching room/conversation terminal event as well as
+    // an exact call-id match.  This prevents the remaining device from
+    // staying in a call after the other participant hangs up during setup.
+    final expectedCallId =
+        _callId ?? widget.initialCallId ?? widget.initialSession?.callId;
+    final eventRoomId = (event['roomId'] ?? event['room_id'])?.toString();
+    final eventConversationId =
+        (event['conversationId'] ?? event['conversation_id'])?.toString();
+    final sameCall =
+        eventCallId == expectedCallId ||
+        (widget.conversationType == 'direct' &&
+            ((eventRoomId != null &&
+                    eventRoomId.isNotEmpty &&
+                    eventRoomId == _roomId) ||
+                (eventConversationId != null &&
+                    eventConversationId.isNotEmpty &&
+                    eventConversationId == widget.conversationId)));
+    if (!sameCall) return;
     // The other participant has already changed the authoritative state.
     // Clean up locally without PATCHing the same call again.
     unawaited(_close(notifyServer: false));
@@ -552,6 +575,46 @@ class _CallScreenState extends State<CallScreen> {
       _publishedStreamId = null;
       _campfireCanPublish = false;
     }
+    // A listener can be promoted by the host while this call screen is
+    // already mounted. Restore the publisher immediately instead of waiting
+    // for the user to toggle the microphone; otherwise the promoted speaker
+    // appears connected locally but sends no (or very quiet) audio.
+    if (canSpeak &&
+        _engineCreated &&
+        _started &&
+        _publishedStreamId == null &&
+        _sessionUserId != null) {
+      try {
+        _publishedStreamId = await _media.publish(_sessionUserId!);
+        _campfireCanPublish = true;
+        final muted = self.muted;
+        await ZegoExpressEngine.instance.mutePublishStreamAudio(muted);
+        await ZegoExpressEngine.instance.mutePublishStreamVideo(!_videoEnabled);
+        await ZegoExpressEngine.instance.setStreamExtraInfo(
+          jsonEncode({'muted': muted, 'screenSharing': false}),
+        );
+        // Role changes must not inherit a reduced receiver level or handset
+        // route from the listener state.
+        await ZegoExpressEngine.instance.setCaptureVolume(100);
+        await ZegoExpressEngine.instance.setAllPlayStreamVolume(100);
+        await ZegoExpressEngine.instance.setAudioRouteToSpeaker(
+          // Campfires default to loudspeaker. Preserve an explicit earpiece
+          // choice, but never let a listener-to-speaker promotion inherit a
+          // stale low-volume receiver route from the listener session.
+          widget.conversationType == 'space' &&
+                  _audioRoute == ZegoAudioRoute.Speaker
+              ? true
+              : _speakerEnabled,
+        );
+        if (mounted && !_cleaningUp) {
+          setState(() => _audioEnabled = !muted);
+          _owner.setAudioEnabled(!muted);
+        }
+      } catch (error) {
+        debugPrint('[Campfire][publish] promotion failed: $error');
+      }
+    }
+    _campfireCanPublish = canSpeak;
     // Server moderation may mute, but a refresh must never open a user's mic.
     final mustMute = !canSpeak || self.muted;
     if (mustMute && _audioEnabled && _engineCreated) {
@@ -614,6 +677,7 @@ class _CallScreenState extends State<CallScreen> {
         throw StateError('Realtime calling is not configured on the server.');
       }
       if (_cleaningUp) return;
+      _sessionUserId = s.userId;
       await _media.create(s);
       ZegoExpressEngine
           .onPublisherStateUpdate = (streamID, state, errorCode, extendedData) {
@@ -653,6 +717,11 @@ class _CallScreenState extends State<CallScreen> {
                     stream.extraInfo,
                   );
                   _setRemoteScreenSharing(stream.streamID, stream.extraInfo);
+                  final ownerId = _streamOwnerId(stream.streamID);
+                  if (ownerId != null &&
+                      _pendingRemoteScreenShareUsers.contains(ownerId)) {
+                    _remoteScreenSharing.add(stream.streamID);
+                  }
                   // Once a second remote stream arrives, every mounted call
                   // view must use the multi-party presentation. This also
                   // covers a direct call that was upgraded while it was open.
@@ -665,6 +734,13 @@ class _CallScreenState extends State<CallScreen> {
                   if (mounted && !_cleaningUp) setState(() {});
                   unawaited(_loadStreamProfile(stream.streamID));
                   try {
+                    // A newly promoted speaker can arrive after a listener
+                    // joined with a reduced playback route. Restore the
+                    // receiver level before starting that stream so the
+                    // promotion cannot sound faint only on this device.
+                    await ZegoExpressEngine.instance.setAllPlayStreamVolume(
+                      100,
+                    );
                     if (_videoCallActive ||
                         _remoteScreenSharing.contains(stream.streamID)) {
                       final view = await ZegoExpressEngine.instance
@@ -784,6 +860,30 @@ class _CallScreenState extends State<CallScreen> {
                   _spaceReactionTimers.remove(reactorId);
                 },
               );
+            }
+            return;
+          }
+          if (data['type'] == 'screen_share_state') {
+            final sharing = data['sharing'] == true;
+            final senderId = fromUser.userID.toString();
+            if (sharing) {
+              _pendingRemoteScreenShareUsers.add(senderId);
+            } else {
+              _pendingRemoteScreenShareUsers.remove(senderId);
+            }
+            final streamId = _remoteStreams
+                .where((id) => _streamOwnerId(id) == senderId)
+                .firstOrNull;
+            if (streamId != null) {
+              if (sharing) {
+                _remoteScreenSharing.add(streamId);
+                unawaited(_ensureRemoteVideoView(streamId));
+              } else {
+                _remoteScreenSharing.remove(streamId);
+                if (mounted) setState(() {});
+              }
+            } else if (!sharing && mounted) {
+              setState(() {});
             }
             return;
           }
@@ -1319,78 +1419,64 @@ class _CallScreenState extends State<CallScreen> {
     try {
       if (_screenSharing) {
         await _media.stopScreenSharing();
+        if (Platform.isIOS && _screenShareHostStreamId != null) {
+          await _media.resumePublisherAfterSystemShare(
+            _screenShareHostStreamId!,
+          );
+          _screenShareHostStreamId = null;
+        }
         await ZegoExpressEngine.instance.mutePublishStreamVideo(!_videoEnabled);
         await ZegoExpressEngine.instance.setStreamExtraInfo(
           jsonEncode({'muted': !_audioEnabled, 'screenSharing': false}),
         );
+        unawaited(_sendScreenShareState(false));
         await _refreshLocalPreviewCanvas(fit: false);
       } else {
         if (_publishedStreamId == null) {
-          _showCallNotice(
-            'Screen sharing unavailable',
-            'Your audio stream is not ready. Rejoin the call and try again.',
+          // A Campfire speaker can temporarily lose their publisher when
+          // moderation/audio state refreshes. Restore the audio publisher on
+          // demand; screen sharing must not require turning on the camera.
+          if (widget.conversationType != 'space' || _sessionUserId == null) {
+            _showCallNotice(
+              'Screen sharing unavailable',
+              'Your call media is not ready. Rejoin the call and try again.',
+            );
+            return;
+          }
+          _publishedStreamId = await _media.publish(_sessionUserId!);
+          await ZegoExpressEngine.instance.mutePublishStreamAudio(
+            !_audioEnabled,
           );
-          return;
+          await ZegoExpressEngine.instance.mutePublishStreamVideo(true);
+          await ZegoExpressEngine.instance.setStreamExtraInfo(
+            jsonEncode({'muted': !_audioEnabled, 'screenSharing': false}),
+          );
         }
-        final isApple = defaultTargetPlatform == TargetPlatform.iOS;
-        final shareMode = await showModalBottomSheet<_ScreenShareMode>(
-          context: context,
-          showDragHandle: true,
-          useSafeArea: true,
-          isScrollControlled: true,
-          builder: (sheetContext) => SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const ListTile(
-                  leading: Icon(Icons.screen_share_rounded),
-                  title: Text('Share your screen'),
-                  subtitle: Text('Choose what other people can see now'),
-                ),
-                if (!isApple)
-                  ListTile(
-                    leading: const Icon(Icons.apps_rounded),
-                    title: const Text('Choose an app or entire screen'),
-                    subtitle: const Text(
-                      'Android will show its system picker next',
-                    ),
-                    onTap: () => Navigator.pop(
-                      sheetContext,
-                      _ScreenShareMode.systemPicker,
-                    ),
-                  )
-                else ...[
-                  ListTile(
-                    leading: const Icon(Icons.phone_android_rounded),
-                    title: const Text('Entire screen'),
-                    subtitle: const Text(
-                      'Share apps, notifications and everything visible',
-                    ),
-                    onTap: () => Navigator.pop(
-                      sheetContext,
-                      _ScreenShareMode.entireScreen,
-                    ),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.apps_rounded),
-                    title: const Text('Griot app only'),
-                    subtitle: const Text('Share only the Griot app window'),
-                    onTap: () =>
-                        Navigator.pop(sheetContext, _ScreenShareMode.griotOnly),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        );
-        if (shareMode == null) return;
-        await _media.startScreenSharing(
-          inApp: shareMode == _ScreenShareMode.griotOnly,
-        );
+        if (!mounted || _cleaningUp || !_started) return;
+        if (!mounted || _cleaningUp || !_started) {
+          throw StateError('The call ended while screen sharing was starting.');
+        }
+        // Let ReplayKit / MediaProjection present the native picker directly.
+        // The platform owns the screen/app choice and its permission prompt;
+        // Griot should not duplicate those controls in another sheet.
+        // ReplayKit publishes from a separate extension. Stop the host
+        // publisher first on iOS so the extension can claim the same stream
+        // id; otherwise the phone can show “Broadcasting” while other
+        // participants receive no frames.
+        if (Platform.isIOS && _publishedStreamId != null) {
+          _screenShareHostStreamId = _publishedStreamId;
+          await _media.pausePublisherForSystemShare();
+        }
+        await _media.startScreenSharing(inApp: false);
+        if (!mounted || _cleaningUp || !_started) {
+          await _media.stopScreenSharing();
+          throw StateError('The call ended while screen sharing was starting.');
+        }
         await ZegoExpressEngine.instance.mutePublishStreamVideo(false);
         await ZegoExpressEngine.instance.setStreamExtraInfo(
           jsonEncode({'muted': !_audioEnabled, 'screenSharing': true}),
         );
+        unawaited(_sendScreenShareState(true));
         await _refreshLocalPreviewCanvas(fit: true);
       }
       if (mounted) setState(() => _screenSharing = !_screenSharing);
@@ -1398,6 +1484,14 @@ class _CallScreenState extends State<CallScreen> {
       try {
         await _media.stopScreenSharing();
       } catch (_) {}
+      if (Platform.isIOS && _screenShareHostStreamId != null) {
+        try {
+          await _media.resumePublisherAfterSystemShare(
+            _screenShareHostStreamId!,
+          );
+        } catch (_) {}
+        _screenShareHostStreamId = null;
+      }
       if (mounted) {
         _showCallNotice(
           'Could not share your screen',
@@ -1406,6 +1500,21 @@ class _CallScreenState extends State<CallScreen> {
         );
       }
       debugPrint('Screen sharing failed: $error');
+    }
+  }
+
+  Future<void> _sendScreenShareState(bool sharing) async {
+    if (!_started || _cleaningUp) return;
+    try {
+      await ZegoExpressEngine.instance.sendCustomCommand(
+        _roomId,
+        jsonEncode({'type': 'screen_share_state', 'sharing': sharing}),
+        const [],
+      );
+    } catch (error) {
+      // Stream metadata remains the normal path; this command is a fallback
+      // for iOS ReplayKit, whose publisher lives in a separate extension.
+      debugPrint('[Call][screen-share] state signal failed: $error');
     }
   }
 
@@ -2213,6 +2322,8 @@ class _CallScreenState extends State<CallScreen> {
     _participantRefreshTimer?.cancel();
     _callHeartbeatTimer?.cancel();
     _callHeartbeatTimer = null;
+    _callStatusTimer?.cancel();
+    _callStatusTimer = null;
     _participantRefreshDebounce?.cancel();
     await _owner.end(
       api: context.read<ApiClient>(),
@@ -2246,6 +2357,37 @@ class _CallScreenState extends State<CallScreen> {
         );
       }
     });
+    if (widget.conversationType != 'space') {
+      _callStatusTimer?.cancel();
+      _callStatusTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+        if (_cleaningUp || !_started) return;
+        final id = _callId;
+        if (id == null) return;
+        unawaited(_reconcileCallStatus(id));
+      });
+    }
+  }
+
+  Future<void> _reconcileCallStatus(String callId) async {
+    try {
+      final active = await RealtimeCallService(
+        context.read<ApiClient>(),
+      ).activeCalls();
+      if (!mounted || _cleaningUp || !_started || _callId != callId) return;
+      final stillActive = active.any((call) {
+        final id = call['id'] ?? call['callId'] ?? call['call_id'];
+        return id?.toString() == callId;
+      });
+      if (!stillActive) {
+        // The server is authoritative. This handles a missed socket terminal
+        // event (common after iOS background/reconnect) without PATCHing the
+        // already-ended call again.
+        unawaited(_close(notifyServer: false));
+      }
+    } catch (_) {
+      // A transient network failure must not tear down a healthy call. The
+      // next reconciliation tick or socket event will retry the check.
+    }
   }
 
   Future<void> _cleanupZego(String? roomId) async {
@@ -2263,6 +2405,7 @@ class _CallScreenState extends State<CallScreen> {
     _soundLevelFrameTimer = null;
     _remoteMuted.clear();
     _remoteScreenSharing.clear();
+    _pendingRemoteScreenShareUsers.clear();
     _remoteVideoViewIds.clear();
     _remoteVideoViewFits.clear();
     _remoteVideoViews.clear();
@@ -2287,6 +2430,8 @@ class _CallScreenState extends State<CallScreen> {
     _participantRefreshTimer?.cancel();
     _callHeartbeatTimer?.cancel();
     _callHeartbeatTimer = null;
+    _callStatusTimer?.cancel();
+    _callStatusTimer = null;
     _answerTimeout?.cancel();
     _soundLevelFrameTimer?.cancel();
     _soundLevelFrameTimer = null;
@@ -2335,6 +2480,30 @@ class _CallScreenState extends State<CallScreen> {
     // joins or leaves; never present an “End call” action for this flow.
     if (widget.conversationType == 'public') return 'Leave call';
     return 'End call';
+  }
+
+  Widget _buildCallExitButton(ColorScheme colors) {
+    final onPressed = widget.conversationType == 'space' && _isCampfireOwner
+        ? _endCampfireForEveryone
+        : _handleCampfireExit;
+    return Align(
+      alignment: Alignment.center,
+      child: FilledButton.icon(
+        onPressed: onPressed,
+        icon: const Icon(Icons.call_end_rounded, size: 19),
+        label: Text(_callExitLabel),
+        style: FilledButton.styleFrom(
+          backgroundColor: colors.error,
+          foregroundColor: colors.onError,
+          minimumSize: const Size(0, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 11),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+          ),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+      ),
+    );
   }
 
   Future<void> _handleCampfireExit() => _close();
@@ -2645,24 +2814,7 @@ class _CallScreenState extends State<CallScreen> {
               ),
             ),
           const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.error,
-                foregroundColor: colors.onError,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
-                ),
-              ),
-              onPressed: _isCampfireOwner
-                  ? _endCampfireForEveryone
-                  : _handleCampfireExit,
-              icon: const Icon(Icons.call_end_rounded),
-              label: Text(_callExitLabel),
-            ),
-          ),
+          _buildCallExitButton(colors),
         ],
       ),
     );
@@ -2855,24 +3007,7 @@ class _CallScreenState extends State<CallScreen> {
           ),
           const SizedBox(height: 12),
           const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.error,
-                foregroundColor: colors.onError,
-                padding: const EdgeInsets.symmetric(vertical: 15),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
-                ),
-              ),
-              onPressed: _isCampfireOwner
-                  ? _endCampfireForEveryone
-                  : _handleCampfireExit,
-              icon: const Icon(Icons.call_end_rounded),
-              label: Text(_callExitLabel),
-            ),
-          ),
+          _buildCallExitButton(colors),
         ],
       ),
     );
@@ -3682,25 +3817,7 @@ class _CallScreenState extends State<CallScreen> {
           const SizedBox(height: 4),
           if (widget.conversationType != 'space') ...[
             const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: colors.error,
-                  foregroundColor: colors.onError,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 16,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                ),
-                onPressed: _handleCampfireExit,
-                icon: const Icon(Icons.call_end_rounded),
-                label: Text(_callExitLabel),
-              ),
-            ),
+            _buildCallExitButton(colors),
           ],
         ],
       ),
@@ -3832,22 +3949,7 @@ class _CallScreenState extends State<CallScreen> {
           const SizedBox(height: 10),
           if (widget.conversationType != 'space') ...[
             const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: colors.error,
-                  foregroundColor: colors.onError,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                ),
-                onPressed: _handleCampfireExit,
-                icon: const Icon(Icons.call_end_rounded),
-                label: Text(_callExitLabel),
-              ),
-            ),
+            _buildCallExitButton(colors),
           ],
         ],
       ),
@@ -4841,6 +4943,19 @@ class _CampfireCommentsSheetState extends State<_CampfireCommentsSheet> {
   bool _sending = false;
   String? _replyToId;
   String? _replyToName;
+  late final FocusNode _composerFocusNode;
+
+  @override
+  void initState() {
+    super.initState();
+    _composerFocusNode = FocusNode();
+  }
+
+  @override
+  void dispose() {
+    _composerFocusNode.dispose();
+    super.dispose();
+  }
 
   Future<void> _send() async {
     final text = widget.controller.text.trim();
@@ -4897,283 +5012,303 @@ class _CampfireCommentsSheetState extends State<_CampfireCommentsSheet> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final screenHeight = MediaQuery.sizeOf(context).height;
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    final availableHeight = (screenHeight - keyboardInset - 16).clamp(
-      280.0,
-      screenHeight,
-    );
+    final mediaQuery = MediaQuery.of(context);
+    final screenHeight = mediaQuery.size.height;
+    final keyboardInset = mediaQuery.viewInsets.bottom;
+    // Keep the sheet within the visible area while the IME is open.  The
+    // modal route does not resize like a Scaffold, so the inset must be
+    // applied outside the sheet rather than inside the composer padding.
+    final availableHeight = math.max(280.0, screenHeight - keyboardInset - 16);
     final sheetHeight = math.min(screenHeight * .72, availableHeight);
-    return Container(
-      height: sheetHeight,
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      child: Column(
-        children: [
-          const SizedBox(height: 10),
-          Container(
-            width: 42,
-            height: 4,
-            decoration: BoxDecoration(
-              color: colors.outlineVariant,
-              borderRadius: BorderRadius.circular(4),
-            ),
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+      padding: EdgeInsets.only(bottom: keyboardInset),
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: Container(
+          height: sheetHeight,
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
-            child: Row(
-              children: [
-                const Icon(Icons.chat_bubble_rounded),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '${widget.title} chat',
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
+          child: Column(
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 42,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: colors.outlineVariant,
+                  borderRadius: BorderRadius.circular(4),
                 ),
-                IconButton(
-                  tooltip: 'Close chat',
-                  onPressed: () {
-                    FocusScope.of(context).unfocus();
-                    // Pop the modal route hosting this sheet only.  Using the
-                    // root navigator here could pop the call screen beneath
-                    // it when the sheet was opened from a nested navigator.
-                    Navigator.of(context).maybePop();
-                  },
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ValueListenableBuilder<List<Map<String, dynamic>>>(
-              valueListenable: widget.comments,
-              builder: (context, comments, _) {
-                if (comments.isEmpty) {
-                  return Center(
-                    child: Text(
-                      'No messages yet. Start the conversation.',
-                      style: TextStyle(color: colors.onSurfaceVariant),
-                    ),
-                  );
-                }
-                return ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                  reverse: true,
-                  itemCount: comments.length,
-                  itemBuilder: (context, index) {
-                    final item = comments[comments.length - 1 - index];
-                    final commentId =
-                        (item['id'] ?? item['comment_id'] ?? item['commentId'])
-                            ?.toString();
-                    final parentId =
-                        (item['parent_comment_id'] ??
-                                item['parentCommentId'] ??
-                                item['parent_comment_id'])
-                            ?.toString();
-                    final avatar = (item['avatar_url'] ?? item['avatarUrl'])
-                        ?.toString();
-                    return ReplySwipe(
-                      background: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Padding(
-                          padding: const EdgeInsets.only(left: 14),
-                          child: Icon(
-                            Icons.reply_rounded,
-                            color: colors.primary,
-                          ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
+                child: Row(
+                  children: [
+                    const Icon(Icons.chat_bubble_rounded),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        '${widget.title} chat',
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                      onReply: () =>
-                          _selectReply(commentId, parentId, _author(item)),
-                      child: Padding(
-                        padding: EdgeInsets.only(
-                          top: 5,
-                          bottom: 5,
-                          left: parentId?.isNotEmpty == true ? 28 : 0,
+                    ),
+                    IconButton(
+                      tooltip: 'Close chat',
+                      onPressed: () {
+                        FocusScope.of(context).unfocus();
+                        // Pop the modal route hosting this sheet only.  Using the
+                        // root navigator here could pop the call screen beneath
+                        // it when the sheet was opened from a nested navigator.
+                        Navigator.of(context).maybePop();
+                      },
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ValueListenableBuilder<List<Map<String, dynamic>>>(
+                  valueListenable: widget.comments,
+                  builder: (context, comments, _) {
+                    if (comments.isEmpty) {
+                      return Center(
+                        child: Text(
+                          'No messages yet. Start the conversation.',
+                          style: TextStyle(color: colors.onSurfaceVariant),
                         ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            GriotAvatar(radius: 18, avatarUrl: avatar),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Container(
-                                padding: const EdgeInsets.fromLTRB(
-                                  13,
-                                  9,
-                                  13,
-                                  8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: colors.surfaceContainerHighest,
-                                  borderRadius: BorderRadius.circular(17),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
+                      );
+                    }
+                    return ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                      reverse: true,
+                      itemCount: comments.length,
+                      itemBuilder: (context, index) {
+                        final item = comments[comments.length - 1 - index];
+                        final commentId =
+                            (item['id'] ??
+                                    item['comment_id'] ??
+                                    item['commentId'])
+                                ?.toString();
+                        final parentId =
+                            (item['parent_comment_id'] ??
+                                    item['parentCommentId'] ??
+                                    item['parent_comment_id'])
+                                ?.toString();
+                        final avatar = (item['avatar_url'] ?? item['avatarUrl'])
+                            ?.toString();
+                        return ReplySwipe(
+                          background: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 14),
+                              child: Icon(
+                                Icons.reply_rounded,
+                                color: colors.primary,
+                              ),
+                            ),
+                          ),
+                          onReply: () =>
+                              _selectReply(commentId, parentId, _author(item)),
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              top: 5,
+                              bottom: 5,
+                              left: parentId?.isNotEmpty == true ? 28 : 0,
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                GriotAvatar(radius: 18, avatarUrl: avatar),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Container(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      13,
+                                      9,
+                                      13,
+                                      8,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: colors.surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(17),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
-                                        Expanded(
-                                          child: Text(
-                                            _author(item),
-                                            style: const TextStyle(
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                _author(item),
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                            Text(
+                                              _time(item),
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: colors.onSurfaceVariant,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        if (parentId?.isNotEmpty == true) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'Reply',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: colors.primary,
                                               fontWeight: FontWeight.w700,
                                             ),
                                           ),
-                                        ),
+                                        ],
+                                        const SizedBox(height: 3),
                                         Text(
-                                          _time(item),
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            color: colors.onSurfaceVariant,
+                                          (item['content'] ?? '').toString(),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: TextButton.icon(
+                                            onPressed:
+                                                commentId == null ||
+                                                    commentId.isEmpty
+                                                ? null
+                                                : () {
+                                                    _selectReply(
+                                                      commentId,
+                                                      parentId,
+                                                      _author(item),
+                                                    );
+                                                  },
+                                            icon: const Icon(
+                                              Icons.reply_rounded,
+                                              size: 15,
+                                            ),
+                                            label: const Text('Reply'),
+                                            style: TextButton.styleFrom(
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              padding: EdgeInsets.zero,
+                                              minimumSize: const Size(0, 28),
+                                              tapTargetSize:
+                                                  MaterialTapTargetSize
+                                                      .shrinkWrap,
+                                            ),
                                           ),
                                         ),
                                       ],
                                     ),
-                                    if (parentId?.isNotEmpty == true) ...[
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        'Reply',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: colors.primary,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                    const SizedBox(height: 3),
-                                    Text((item['content'] ?? '').toString()),
-                                    const SizedBox(height: 2),
-                                    Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: TextButton.icon(
-                                        onPressed:
-                                            commentId == null ||
-                                                commentId.isEmpty
-                                            ? null
-                                            : () {
-                                                _selectReply(
-                                                  commentId,
-                                                  parentId,
-                                                  _author(item),
-                                                );
-                                              },
-                                        icon: const Icon(
-                                          Icons.reply_rounded,
-                                          size: 15,
-                                        ),
-                                        label: const Text('Reply'),
-                                        style: TextButton.styleFrom(
-                                          visualDensity: VisualDensity.compact,
-                                          padding: EdgeInsets.zero,
-                                          minimumSize: const Size(0, 28),
-                                          tapTargetSize:
-                                              MaterialTapTargetSize.shrinkWrap,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              14,
-              8,
-              14,
-              22 + MediaQuery.viewInsetsOf(context).bottom,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (_replyToId != null)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 12, bottom: 5),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  'Replying to ${_replyToName ?? 'comment'}',
-                                  style: TextStyle(
-                                    color: colors.primary,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 12,
                                   ),
                                 ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  14,
+                  8,
+                  14,
+                  12 + mediaQuery.padding.bottom,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (_replyToId != null)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                left: 12,
+                                bottom: 5,
                               ),
-                              InkWell(
-                                onTap: () => setState(() {
-                                  _replyToId = null;
-                                  _replyToName = null;
-                                }),
-                                child: const Icon(
-                                  Icons.close_rounded,
-                                  size: 17,
-                                ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Replying to ${_replyToName ?? 'comment'}',
+                                      style: TextStyle(
+                                        color: colors.primary,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                  InkWell(
+                                    onTap: () => setState(() {
+                                      _replyToId = null;
+                                      _replyToName = null;
+                                    }),
+                                    child: const Icon(
+                                      Icons.close_rounded,
+                                      size: 17,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
+                          TextField(
+                            controller: widget.controller,
+                            focusNode: _composerFocusNode,
+                            minLines: 1,
+                            maxLines: 4,
+                            textInputAction: TextInputAction.newline,
+                            decoration: InputDecoration(
+                              hintText: _replyToId == null
+                                  ? 'Message the Campfire…'
+                                  : 'Reply to the comment…',
+                              filled: true,
+                              fillColor: colors.surfaceContainerHighest,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(24),
+                                borderSide: BorderSide.none,
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 11,
+                              ),
+                            ),
+                            onSubmitted: (_) => _send(),
                           ),
-                        ),
-                      TextField(
-                        controller: widget.controller,
-                        minLines: 1,
-                        maxLines: 4,
-                        textInputAction: TextInputAction.newline,
-                        decoration: InputDecoration(
-                          hintText: _replyToId == null
-                              ? 'Message the Campfire…'
-                              : 'Reply to the comment…',
-                          filled: true,
-                          fillColor: colors.surfaceContainerHighest,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(24),
-                            borderSide: BorderSide.none,
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 11,
-                          ),
-                        ),
-                        onSubmitted: (_) => _send(),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      tooltip: 'Send message',
+                      onPressed: _sending ? null : _send,
+                      icon: _sending
+                          ? const SizedBox(
+                              width: 19,
+                              height: 19,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.send_rounded),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                IconButton.filled(
-                  tooltip: 'Send message',
-                  onPressed: _sending ? null : _send,
-                  icon: _sending
-                      ? const SizedBox(
-                          width: 19,
-                          height: 19,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.send_rounded),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

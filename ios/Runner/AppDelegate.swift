@@ -156,6 +156,27 @@ import flutter_callkit_incoming
       guard call.method == "getInitialShare" else { result(FlutterMethodNotImplemented); return }
       result(self?.consumePendingShare())
     }
+
+    // ReplayKit runs in the embedded broadcast extension process. ZEGO's
+    // normal stop call can stop the main-engine source while the extension
+    // remains alive, leaving iOS showing “Broadcasting” after a call ends.
+    // Expose an explicit Darwin notification bridge so Flutter cleanup can
+    // always terminate that extension as well.
+    let screenShareChannel = FlutterMethodChannel(name: "griot/screen_share", binaryMessenger: messenger)
+    screenShareChannel.setMethodCallHandler { call, result in
+      guard call.method == "stopReplayKitBroadcast" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      CFNotificationCenterPostNotification(
+        CFNotificationCenterGetDarwinNotifyCenter(),
+        CFNotificationName("ZGFinishReplayKitBroadcastNotificationName" as CFString),
+        nil,
+        nil,
+        true
+      )
+      result(nil)
+    }
     let notificationChannel = FlutterMethodChannel(name: "griot/notifications", binaryMessenger: messenger)
     notificationChannel.setMethodCallHandler { call, result in
       guard call.method == "clearDeliveredNotifications" else {

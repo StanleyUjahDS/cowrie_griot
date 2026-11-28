@@ -63,6 +63,12 @@ class AuthSessionService {
     return wallet != null;
   }
 
+  /// Returns the locally stored wallet address without making a network call.
+  /// Used to validate offline profile/cache data before displaying it.
+  Future<String?> getLocalWalletAddress() {
+    return _walletService.getAddress();
+  }
+
   // ============================================================
   // HAS REFRESH SESSION
   // ============================================================
@@ -103,8 +109,10 @@ class AuthSessionService {
     final accessToken = await _authStorageService.getAccessToken();
     final refreshToken = await _authStorageService.getRefreshToken();
 
-    if (accessToken != null && accessToken.isNotEmpty &&
-        refreshToken != null && refreshToken.isNotEmpty) {
+    if (accessToken != null &&
+        accessToken.isNotEmpty &&
+        refreshToken != null &&
+        refreshToken.isNotEmpty) {
       debugPrint('AuthSession: Session found, assuming authenticated.');
       return AuthSessionStatus.authenticated;
     }

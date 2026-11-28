@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import '../../../core/ui/widgets/griot_avatar.dart';
 import '../models/conversation_model.dart';
 import 'conversation_actions_sheet.dart';
 
@@ -87,26 +89,21 @@ class GroupListItem extends StatelessWidget {
                   ),
                   child: ClipOval(
                     child: hasImage
-                        ? Image.network(
-                            conversation.imageUrl!,
+                        ? CachedNetworkImage(
+                            imageUrl: conversation.imageUrl!,
+                            cacheKey: GriotAvatar.stableCacheKey(
+                              conversation.imageUrl!,
+                            ),
                             fit: BoxFit.cover,
-                            frameBuilder:
-                                (
-                                  context,
-                                  child,
-                                  frame,
-                                  wasSynchronouslyLoaded,
-                                ) {
-                                  if (wasSynchronouslyLoaded || frame != null) {
-                                    return child;
-                                  }
-                                  return Icon(
-                                    Icons.groups_rounded,
-                                    size: 30,
-                                    color: colorScheme.primary,
-                                  );
-                                },
-                            errorBuilder: (context, error, stackTrace) => Icon(
+                            useOldImageOnUrlChange: true,
+                            fadeInDuration: Duration.zero,
+                            fadeOutDuration: Duration.zero,
+                            placeholder: (context, url) => Icon(
+                              Icons.groups_rounded,
+                              size: 30,
+                              color: colorScheme.primary,
+                            ),
+                            errorWidget: (context, url, error) => Icon(
                               Icons.groups_rounded,
                               size: 30,
                               color: colorScheme.primary,

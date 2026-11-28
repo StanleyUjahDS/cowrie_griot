@@ -10,11 +10,17 @@ class CallMediaSession {
   static const _engineChannel = MethodChannel(
     'plugins.zego.im/zego_express_engine',
   );
+  static const _screenShareChannel = MethodChannel('griot/screen_share');
   bool created = false;
   String? roomId;
   Future<void>? _closing;
+  int _lifecycleGeneration = 0;
   final Set<String> streams = {};
   bool screenSharing = false;
+  // Native capture can be active briefly before the publisher source switch
+  // succeeds. Keep this separate from `screenSharing` so failed starts are
+  // still stopped and cannot leave the privacy indicator/capture service on.
+  bool _captureStarted = false;
 
   Future<void> create(RealtimeCallSession session) async {
     if (created) return;
@@ -60,11 +66,33 @@ class CallMediaSession {
     return streamId;
   }
 
+  /// ReplayKit runs a second ZEGO engine inside the broadcast extension.  It
+  /// publishes the stream ID that the host engine has configured in the shared
+  /// app group, so the host publisher must be stopped first on iOS.  Otherwise
+  /// the extension can show the native “Broadcasting” indicator while ZEGO
+  /// rejects its duplicate publisher and remote users receive no frames.
+  Future<void> pausePublisherForSystemShare() async {
+    if (!Platform.isIOS || !created) return;
+    await ZegoExpressEngine.instance.stopPublishingStream();
+  }
+
+  /// Give the ReplayKit extension a moment to finish its publisher teardown
+  /// before reclaiming the same stream ID in the host process.
+  Future<void> resumePublisherAfterSystemShare(String streamId) async {
+    if (!Platform.isIOS || !created) return;
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    await ZegoExpressEngine.instance.startPublishingStream(streamId);
+  }
+
   /// Starts ZEGO's native mobile screen-capture source and switches the
   /// existing publisher to it. The native Express plugin requests the
   /// Android MediaProjection/iOS ReplayKit permission when required.
   Future<void> startScreenSharing({bool inApp = false}) async {
     if (screenSharing) return;
+    if (!created || _closing != null) {
+      throw StateError('The call is no longer active.');
+    }
+    final generation = _lifecycleGeneration;
     if (Platform.isIOS) {
       await _engineChannel.invokeMethod<void>(
         'setAppGroupIDScreenCaptureSource',
@@ -112,6 +140,15 @@ class CallMediaSession {
         },
       );
       await captureStarted.future.timeout(const Duration(seconds: 20));
+      // The native source is live as soon as the callback resolves. Mark it
+      // before checking lifecycle state so a call ending at this exact point
+      // still reaches the native stop path.
+      _captureStarted = true;
+      if (!created || _closing != null || generation != _lifecycleGeneration) {
+        await _stopNativeCapture();
+        await _stopReplayKitBroadcast();
+        throw StateError('The call ended while screen sharing was starting.');
+      }
     } finally {
       ZegoExpressEngine.onMobileScreenCaptureStart = previousCaptureStart;
       ZegoExpressEngine.onMobileScreenCaptureExceptionOccurred =
@@ -124,7 +161,13 @@ class CallMediaSession {
     final audioSourceResult = await ZegoExpressEngine.instance.setAudioSource(
       ZegoAudioSourceType.ScreenCapture,
     );
+    if (!created || _closing != null || generation != _lifecycleGeneration) {
+      await _stopNativeCapture();
+      await _stopReplayKitBroadcast();
+      throw StateError('The call ended while screen sharing was starting.');
+    }
     if (audioSourceResult != 0) {
+      await _stopNativeCapture();
       throw StateError(
         'Unable to enable shared-screen audio (code $audioSourceResult).',
       );
@@ -133,34 +176,81 @@ class CallMediaSession {
       ZegoVideoSourceType.ScreenCapture,
     );
     if (result != 0) {
-      await _engineChannel.invokeMethod<void>('stopCaptureScreenCaptureSource');
+      await _stopNativeCapture();
+      await _stopReplayKitBroadcast();
       throw StateError(
         'Unable to switch the call to screen sharing (code $result).',
       );
+    }
+    if (!created || _closing != null || generation != _lifecycleGeneration) {
+      await stopScreenSharing();
+      throw StateError('The call ended while screen sharing was starting.');
     }
     screenSharing = true;
   }
 
   Future<void> stopScreenSharing() async {
-    if (!screenSharing) {
+    if (!screenSharing && !_captureStarted) {
       // A permission denial or native capture error can happen after the
       // audio source has already been switched. Always restore microphone
       // audio so the call does not become silent after a failed attempt.
       await ZegoExpressEngine.instance.setAudioSource(
         ZegoAudioSourceType.Microphone,
       );
+      await _stopReplayKitBroadcast();
       return;
     }
-    await ZegoExpressEngine.instance.setVideoSource(ZegoVideoSourceType.Camera);
-    await _engineChannel.invokeMethod<void>('stopCaptureScreenCaptureSource');
+    if (screenSharing) {
+      try {
+        await ZegoExpressEngine.instance.setVideoSource(
+          ZegoVideoSourceType.Camera,
+        );
+      } finally {
+        await _stopNativeCapture();
+      }
+    } else {
+      await _stopNativeCapture();
+    }
     await ZegoExpressEngine.instance.setAudioSource(
       ZegoAudioSourceType.Microphone,
     );
+    await _stopReplayKitBroadcast();
     screenSharing = false;
+  }
+
+  Future<void> _stopReplayKitBroadcast() async {
+    // Android has no handler for this channel; iOS uses it to signal the
+    // separate ReplayKit extension. Keep it best-effort so a missing native
+    // bridge never prevents the media source from being restored.
+    // The extension runs in another process. A single Darwin notification can
+    // be missed while it is starting or stopping, so repeat this idempotent
+    // request briefly during teardown.
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        await _screenShareChannel.invokeMethod<void>('stopReplayKitBroadcast');
+      } catch (_) {}
+      if (attempt < 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 180));
+      }
+    }
+  }
+
+  Future<void> _stopNativeCapture() async {
+    try {
+      // ReplayKit may already be broadcasting even when the host callback was
+      // delayed. The native stop operation is safe and idempotent.
+      await _engineChannel.invokeMethod<void>('stopCaptureScreenCaptureSource');
+    } finally {
+      _captureStarted = false;
+    }
   }
 
   Future<void> close() => _closing ??= _close();
   Future<void> _close() async {
+    _lifecycleGeneration++;
+    // Always signal ReplayKit, even if the call ended while the engine was
+    // still being created or the permission picker was on screen.
+    await _stopReplayKitBroadcast();
     if (!created) return;
     ZegoExpressEngine.onRoomStreamUpdate = null;
     ZegoExpressEngine.onPublisherStateUpdate = null;

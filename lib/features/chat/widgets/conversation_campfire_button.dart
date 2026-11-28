@@ -33,6 +33,7 @@ class ConversationCampfireStatusCard extends StatefulWidget {
 class _ConversationCampfireStatusCardState
     extends State<ConversationCampfireStatusCard> {
   late Future<List<Map<String, dynamic>>> _rooms;
+  List<Map<String, dynamic>> _cachedRooms = const [];
   MessagingProvider? _messagingProvider;
   int _campfireRevision = 0;
 
@@ -69,10 +70,12 @@ class _ConversationCampfireStatusCardState
     final rooms = await context
         .read<MessagingApiService>()
         .getConversationCampfires(widget.conversationId);
-    return rooms
+    final parsed = rooms
         .map((room) => Map<String, dynamic>.from(room))
         .where((room) => room['id'] != null)
         .toList(growable: false);
+    if (mounted) _cachedRooms = parsed;
+    return parsed;
   }
 
   DateTime? _scheduledAt(Map<String, dynamic> room) {
@@ -86,7 +89,10 @@ class _ConversationCampfireStatusCardState
   ) => FutureBuilder<List<Map<String, dynamic>>>(
     future: _rooms,
     builder: (context, snapshot) {
-      final rooms = snapshot.data ?? const <Map<String, dynamic>>[];
+      // Keep the previous card mounted while a realtime refresh is pending.
+      // Replacing the FutureBuilder future otherwise produces a blank frame
+      // between every Campfire participant/status update.
+      final rooms = snapshot.data ?? _cachedRooms;
       if (rooms.isEmpty) return const SizedBox.shrink();
       final now = DateTime.now();
       final room = rooms.firstWhere((candidate) {
@@ -207,13 +213,6 @@ class ConversationCampfireButton extends StatelessWidget {
       ActiveCallController.instance.expand();
       return;
     }
-    final iap = context.read<IapProvider>();
-    if (!iap.status.isPlus) {
-      final openPlus = await showPlusRequiredDialog(context);
-      if (openPlus && context.mounted) context.push('/settings/griot-plus');
-      return;
-    }
-
     final api = context.read<MessagingApiService>();
     try {
       final rooms = await api.getConversationCampfires(conversationId);
@@ -268,10 +267,19 @@ class ConversationCampfireButton extends StatelessWidget {
 
       if (!context.mounted) return;
       if (!canCreate) {
+        final label = conversationType.toLowerCase() == 'channel'
+            ? 'channel owners and admins'
+            : 'group owners and admins';
         NotificationService.showInfo(
           context,
-          'Only channel owners and admins can start a Campfire.',
+          'Only $label can start a Campfire.',
         );
+        return;
+      }
+      final iap = context.read<IapProvider>();
+      if (!iap.status.isPlus) {
+        final openPlus = await showPlusRequiredDialog(context);
+        if (openPlus && context.mounted) context.push('/settings/griot-plus');
         return;
       }
       final created = await context.push<Map<String, dynamic>>(

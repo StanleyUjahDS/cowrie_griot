@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:convert';
+import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +23,7 @@ import '../../models/conversation_model.dart';
 import '../../utils/tip_display.dart';
 import '../../../users/models/user_model.dart';
 import '../../../users/providers/user_provider.dart';
+import '../../../users/services/user_api_service.dart';
 import '../../../../core/services/notification_service.dart';
 import '../../../../core/ui/widgets/griot_loader.dart';
 import '../../../../core/ui/widgets/griot_avatar.dart';
@@ -165,7 +167,7 @@ class MessageBubble extends StatelessWidget {
                     ),
                     constraints: BoxConstraints(
                       maxWidth:
-                          MediaQuery.of(context).size.width * 0.78 -
+                          MediaQuery.of(context).size.width * 0.84 -
                           (isIncomingGroupMessage ? 50 : 0),
                       minWidth: 60,
                     ),
@@ -1531,24 +1533,37 @@ class MessageBubble extends StatelessWidget {
           fontWeight: FontWeight.w500,
         );
 
-    final linkRegex = RegExp(r'(https?://[^\s<]+|0x[a-fA-F0-9]{40})');
+    final linkRegex = RegExp(
+      r'(https?://[^\s<]+|0x[a-fA-F0-9]{40}|(?<![A-Za-z0-9_])@[A-Za-z0-9_.-]{2,32}|(?<![A-Za-z0-9_])#[A-Za-z0-9_]{2,64})',
+    );
     final matches = linkRegex.allMatches(message.text);
 
     if (matches.isEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (_storyReplyData != null) _buildStoryReplyHeader(context),
-          Text(
-            message.text,
-            style: textStyle,
-            textAlign: TextAlign.start,
-            maxLines: _isLongMessage ? 12 : null,
-            overflow: _isLongMessage ? TextOverflow.fade : TextOverflow.clip,
-          ),
-          if (_isLongMessage) _buildReadMoreButton(context),
-          if (message.isEdited) _buildEditedLabel(),
-        ],
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final isLong =
+              _isLongMessage ||
+              _textExceedsPreview(
+                constraints.maxWidth,
+                textStyle,
+                Directionality.of(context),
+              );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (_storyReplyData != null) _buildStoryReplyHeader(context),
+              Text(
+                message.text,
+                style: textStyle,
+                textAlign: TextAlign.start,
+                maxLines: isLong ? 12 : null,
+                overflow: isLong ? TextOverflow.fade : TextOverflow.clip,
+              ),
+              if (isLong) _buildReadMoreButton(context),
+              if (message.isEdited) _buildEditedLabel(),
+            ],
+          );
+        },
       );
     }
 
@@ -1567,19 +1582,35 @@ class MessageBubble extends StatelessWidget {
 
       final link = match.group(0)!.replaceFirst(RegExp(r'[.,!?;:]+$'), '');
       final isWalletAddress = link.startsWith('0x');
+      final isMention = link.startsWith('@');
+      final isHashtag = link.startsWith('#');
       final linkEnd = match.start + link.length;
+      final isTag = isMention || isHashtag;
+      final tagColor = isMe ? colorScheme.onPrimary : colorScheme.tertiary;
 
       children.add(
         TextSpan(
           text: link,
           style: textStyle.copyWith(
-            color: isMe
+            color: isTag
+                ? tagColor
+                : isMe
                 ? colorScheme.onPrimary
                 : (colorScheme.primary.computeLuminance() > 0.4
                       ? colorScheme.onSurface
                       : colorScheme.primary),
-            fontWeight: FontWeight.bold,
-            decoration: TextDecoration.underline,
+            fontWeight: isTag ? FontWeight.w800 : FontWeight.bold,
+            fontStyle: isTag ? FontStyle.italic : FontStyle.normal,
+            // Mentions and hashtags are interactive tags, not web links.
+            // Keep them visibly distinct without the browser-style underline.
+            decoration: isTag
+                ? TextDecoration.none
+                : TextDecoration.underline,
+            backgroundColor: isTag
+                ? (isMe
+                      ? colorScheme.onPrimary.withValues(alpha: 0.12)
+                      : colorScheme.tertiary.withValues(alpha: 0.14))
+                : null,
             decorationColor: isMe
                 ? colorScheme.onPrimary.withValues(alpha: 0.5)
                 : colorScheme.primary.withValues(alpha: 0.5),
@@ -1588,6 +1619,36 @@ class MessageBubble extends StatelessWidget {
             ..onTap = () {
               if (isWalletAddress) {
                 context.push('/wallet/search', extra: link);
+                return;
+              }
+              if (isHashtag) {
+                context.push('/campfires');
+                return;
+              }
+              if (isMention) {
+                final username = link.substring(1);
+                () async {
+                  try {
+                    final result = await context
+                        .read<UserApiService>()
+                        .searchUsers(username, limit: 8);
+                    final users = result['users'];
+                    if (!context.mounted || users is! List || users.isEmpty) {
+                      return;
+                    }
+                    final exact = users.cast<dynamic>().firstWhere(
+                      (candidate) =>
+                          candidate.username?.toString().toLowerCase() ==
+                          username.toLowerCase(),
+                      orElse: () => users.first,
+                    );
+                    if (context.mounted) {
+                      context.push('/user/profile', extra: exact);
+                    }
+                  } catch (_) {
+                    // Keep a stale mention readable if lookup is unavailable.
+                  }
+                }();
                 return;
               }
               final uri = Uri.tryParse(link);
@@ -1602,7 +1663,15 @@ class MessageBubble extends StatelessWidget {
                         path.startsWith('/profile/') ||
                         path.startsWith('/group/') ||
                         path.startsWith('/circle/') ||
-                        path.startsWith('/channel/'))) {
+                        path.startsWith('/channel/') ||
+                        path.startsWith('/tale/') ||
+                        path.startsWith('/tales/') ||
+                        path.startsWith('/camp/profile/') ||
+                        path.startsWith('/campfire/') ||
+                        path.startsWith('/campfires/') ||
+                        path.startsWith('/spaces/') ||
+                        path.startsWith('/post/') ||
+                        path.startsWith('/tweet/'))) {
                   // Normalize the legacy www host before handing the link to
                   // the app router. This keeps every Griot conversation link
                   // on one canonical in-app destination.
@@ -1627,20 +1696,31 @@ class MessageBubble extends StatelessWidget {
 
     final String? firstUrl = _extractFirstUrl(message.text);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (_storyReplyData != null) _buildStoryReplyHeader(context),
-        Text.rich(
-          TextSpan(children: children, style: textStyle),
-          maxLines: _isLongMessage ? 12 : null,
-          overflow: _isLongMessage ? TextOverflow.fade : TextOverflow.clip,
-        ),
-        if (_isLongMessage) _buildReadMoreButton(context),
-        if (message.isEdited) _buildEditedLabel(),
-        if (firstUrl != null && !message.isMedia && !message.isFile)
-          LinkPreviewWidget(url: firstUrl, isMe: isMe),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isLong =
+            _isLongMessage ||
+            _textExceedsPreview(
+              constraints.maxWidth,
+              textStyle,
+              Directionality.of(context),
+            );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (_storyReplyData != null) _buildStoryReplyHeader(context),
+            Text.rich(
+              TextSpan(children: children, style: textStyle),
+              maxLines: isLong ? 12 : null,
+              overflow: isLong ? TextOverflow.fade : TextOverflow.clip,
+            ),
+            if (isLong) _buildReadMoreButton(context),
+            if (message.isEdited) _buildEditedLabel(),
+            if (firstUrl != null && !message.isMedia && !message.isFile)
+              LinkPreviewWidget(url: firstUrl, isMe: isMe),
+          ],
+        );
+      },
     );
   }
 
@@ -1654,6 +1734,8 @@ class MessageBubble extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final preview = data['preview']?.toString().trim();
     final label = data['displayName']?.toString().trim();
+    final mediaUrl = data['mediaUrl']?.toString().trim();
+    final hasMedia = mediaUrl != null && mediaUrl.isNotEmpty;
     final accent = isMe ? colorScheme.onPrimary : colors.primary;
     return Container(
       width: double.infinity,
@@ -1666,7 +1748,22 @@ class MessageBubble extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.reply_rounded, size: 16, color: accent),
+          if (hasMedia)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(7),
+              child: SizedBox(
+                width: 34,
+                height: 34,
+                child: CachedNetworkImage(
+                  imageUrl: mediaUrl,
+                  fit: BoxFit.cover,
+                  errorWidget: (context, error, stackTrace) =>
+                      Icon(Icons.reply_rounded, size: 16, color: accent),
+                ),
+              ),
+            )
+          else
+            Icon(Icons.reply_rounded, size: 16, color: accent),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
@@ -1688,18 +1785,44 @@ class MessageBubble extends StatelessWidget {
   bool get _isLongMessage =>
       message.text.length > 900 || message.text.split('\n').length > 14;
 
+  bool _textExceedsPreview(
+    double maxWidth,
+    TextStyle style,
+    ui.TextDirection textDirection,
+  ) {
+    if (!maxWidth.isFinite || maxWidth <= 0) return false;
+    final painter = TextPainter(
+      text: TextSpan(text: message.text, style: style),
+      textDirection: textDirection,
+      textScaler: const TextScaler.linear(1),
+      maxLines: 12,
+    )..layout(maxWidth: maxWidth);
+    final exceeded = painter.didExceedMaxLines;
+    painter.dispose();
+    return exceeded;
+  }
+
   Widget _buildReadMoreButton(BuildContext context) {
+    final foreground = isMe ? colorScheme.onPrimary : colorScheme.primary;
     return Align(
       alignment: AlignmentDirectional.centerStart,
       child: TextButton(
         onPressed: () => _showFullMessage(context),
         style: TextButton.styleFrom(
-          padding: const EdgeInsets.only(top: 2),
+          foregroundColor: foreground,
+          backgroundColor: foreground.withValues(alpha: isMe ? .16 : .10),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
           minimumSize: Size.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           visualDensity: VisualDensity.compact,
         ),
-        child: const Text('Read more'),
+        child: const Text(
+          'Read more',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
       ),
     );
   }
@@ -1707,21 +1830,88 @@ class MessageBubble extends StatelessWidget {
   Future<void> _showFullMessage(BuildContext context) async {
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Message'),
-        content: SingleChildScrollView(
-          child: SelectableText(
-            message.text,
-            style: Theme.of(dialogContext).textTheme.bodyLarge,
+      builder: (dialogContext) {
+        final colors = Theme.of(dialogContext).colorScheme;
+        final bubbleColor = isMe ? colors.primary : colors.surfaceContainerLow;
+        final textColor = isMe ? colors.onPrimary : colors.onSurface;
+        return Dialog(
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 18,
+            vertical: 28,
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Close'),
+          backgroundColor: Colors.transparent,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 720,
+              maxHeight: MediaQuery.sizeOf(dialogContext).height * .82,
+            ),
+            child: Material(
+              color: bubbleColor,
+              elevation: 16,
+              shadowColor: colors.shadow.withValues(alpha: .45),
+              borderRadius: BorderRadius.circular(26),
+              clipBehavior: Clip.antiAlias,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(22, 20, 18, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Message',
+                            style: TextStyle(
+                              color: textColor.withValues(alpha: .72),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: .2,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Close',
+                          onPressed: () => Navigator.pop(dialogContext),
+                          icon: Icon(Icons.close_rounded, color: textColor),
+                        ),
+                      ],
+                    ),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: SelectableText(
+                          message.text,
+                          style: TextStyle(
+                            color: textColor,
+                            fontSize: 18,
+                            height: 1.42,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: TextButton(
+                        onPressed: () => Navigator.pop(dialogContext),
+                        style: TextButton.styleFrom(
+                          foregroundColor: textColor,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                        ),
+                        child: const Text('Close'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -1869,79 +2059,92 @@ class MessageBubble extends StatelessWidget {
         ),
         child: Align(
           alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-          child: Stack(
-            clipBehavior: Clip.none,
+          child: Column(
+            crossAxisAlignment: isMe
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
             children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minWidth: 72,
-                  maxWidth: 184,
-                  maxHeight: 184,
-                ),
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    sticker,
-                    if (message.status == MessageStatus.sending)
-                      Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: colorScheme.surface.withValues(alpha: .42),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: const Center(child: GriotLoader(size: 24)),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              Positioned(
-                right: 5,
-                bottom: 5,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: colorScheme.surface.withValues(alpha: 0.78),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 2,
+              if (message.hasReply) ...[
+                _buildReplyHeader(context),
+                const SizedBox(height: 4),
+              ],
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minWidth: 72,
+                      maxWidth: 184,
+                      maxHeight: 184,
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+                    child: Stack(
+                      alignment: Alignment.center,
                       children: [
-                        Text(
-                          DateFormat('HH:mm').format(message.createdAt),
-                          style: TextStyle(
-                            color: statusColor,
-                            fontSize: 9,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (isMe) ...[
-                          const SizedBox(width: 3),
-                          Semantics(
-                            label: _messageStatusLabel(message.status),
-                            child: _MessageDeliveryIcon(
-                              status: message.status,
-                              color: statusColor,
-                              readColor: colorScheme.secondary,
+                        sticker,
+                        if (message.status == MessageStatus.sending)
+                          Positioned.fill(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: colorScheme.surface.withValues(
+                                  alpha: .42,
+                                ),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: const Center(child: GriotLoader(size: 24)),
                             ),
                           ),
-                        ],
                       ],
                     ),
                   ),
-                ),
+                  Positioned(
+                    right: 5,
+                    bottom: 5,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: colorScheme.surface.withValues(alpha: 0.78),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 2,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              DateFormat('HH:mm').format(message.createdAt),
+                              style: TextStyle(
+                                color: statusColor,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (isMe) ...[
+                              const SizedBox(width: 3),
+                              Semantics(
+                                label: _messageStatusLabel(message.status),
+                                child: _MessageDeliveryIcon(
+                                  status: message.status,
+                                  color: statusColor,
+                                  readColor: colorScheme.secondary,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (message.reactions.isNotEmpty)
+                    Positioned(
+                      bottom: -10,
+                      right: isMe ? 8 : null,
+                      left: isMe ? null : 8,
+                      child: _buildReactions(context),
+                    ),
+                ],
               ),
-              if (message.reactions.isNotEmpty)
-                Positioned(
-                  bottom: -10,
-                  right: isMe ? 8 : null,
-                  left: isMe ? null : 8,
-                  child: _buildReactions(context),
-                ),
             ],
           ),
         ),

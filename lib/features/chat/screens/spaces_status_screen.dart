@@ -8,10 +8,10 @@ import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../iap/providers/iap_provider.dart';
-import '../../iap/widgets/plus_required_dialog.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_config.dart';
+import '../../../core/network/api_exception.dart';
 import '../../../core/ui/scaffolds/gradient_scaffold.dart';
 import '../../../core/ui/widgets/griot_branded_container.dart';
 import '../../../core/ui/widgets/griot_avatar.dart';
@@ -21,6 +21,7 @@ import '../../../core/services/share_link_service.dart';
 import '../../../core/services/navigation_scroll_service.dart';
 import '../models/space_model.dart';
 import '../models/chat_user.dart';
+import '../models/tale_categories.dart';
 import '../providers/messaging_provider.dart';
 import '../../users/services/user_api_service.dart';
 import '../services/realtime_call_service.dart';
@@ -263,29 +264,14 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
   final Set<String> _hiddenSuggestionAuthors = {};
   final Set<String> _votingTales = <String>{};
   final Map<String, List<_LocalTaleComment>> _taleComments = {};
-  static const _taleCategories = <String>[
-    'All',
-    'Personal',
-    'Finance',
-    'Crypto',
-    'Football',
-    'Sports',
-    'Technology',
-    'Health',
-    'Education',
-    'Lessons',
-    'Culture',
-    'Community',
-    'Ideas',
-    'History',
-    'Music',
-  ];
+  static const _taleCategories = TaleCategories.all;
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _feedScrollController = ScrollController();
   bool _loading = true;
   bool _loadingTales = true;
   bool _initialCampLoadComplete = false;
   bool _loadingMoreTales = false;
+  int _talesRequestGeneration = 0;
   String? _talesLoadError;
   bool _hasMoreTales = false;
   String? _taleCursor;
@@ -478,7 +464,9 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
         setState(() {
           _campInterests
             ..clear()
-            ..addAll(interests);
+            ..addAll(
+              interests.map(TaleCategories.canonical).whereType<String>(),
+            );
         });
       }
     } catch (error) {
@@ -486,6 +474,9 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
     }
   }
 
+  // Kept for backwards compatibility with restored feed state. Personalisation
+  // is now exposed from the Camp Profile overflow menu instead of the feed.
+  // ignore: unused_element
   Future<void> _editCampInterests() async {
     final selected = {..._campInterests};
     final saved = await showModalBottomSheet<bool>(
@@ -585,15 +576,41 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
         // dedicated Tale reader is the place for the full continuity view.
       });
     }
+    // A refresh can be triggered by pull-to-refresh, tab changes, socket
+    // updates, or returning from the composer. Only the newest request may
+    // replace the visible feed; an older, slower response must not bring
+    // stale Tales back over the refreshed list.
+    final requestGeneration = ++_talesRequestGeneration;
     try {
-      final result = await context.read<MessagingApiService>().getTales(
-        feed: _taleFeed,
-        category: _selectedTaleCategory == 'All' ? null : _selectedTaleCategory,
-        cursor: nextPage ? _taleCursor : null,
-        limit: 20,
-      );
+      final selectedCategory = _selectedTaleCategory == 'All'
+          ? null
+          : _selectedTaleCategory;
+      final talesApi = context.read<MessagingApiService>();
+      Map<String, dynamic> result;
+      try {
+        result = await talesApi.getTales(
+          feed: _taleFeed,
+          category: selectedCategory,
+          cursor: nextPage ? _taleCursor : null,
+          limit: 20,
+        );
+      } on ApiException catch (error) {
+        // Some older deployments do not recognise a newly-added category.
+        // Fetch the normal feed and apply the same filter locally instead of
+        // breaking the entire Tales surface.
+        if (selectedCategory == null ||
+            (error.statusCode != 400 && error.statusCode != 404)) {
+          rethrow;
+        }
+        result = await talesApi.getTales(
+          feed: _taleFeed,
+          cursor: nextPage ? _taleCursor : null,
+          limit: 20,
+        );
+      }
       final rawItems = result['items'] ?? result['tales'] ?? result['results'];
-      if (!mounted || rawItems is! List) {
+      if (!mounted || requestGeneration != _talesRequestGeneration) return;
+      if (rawItems is! List) {
         if (mounted) {
           setState(() => _talesLoadError = 'Tales could not be loaded yet.');
         }
@@ -891,6 +908,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
       final pageHasMore =
           result['hasMore'] == true ||
           (nextCursor != null && nextCursor.isNotEmpty);
+      if (!mounted || requestGeneration != _talesRequestGeneration) return;
       setState(() {
         _talesLoadError = null;
         if (nextPage) {
@@ -916,11 +934,13 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
       unawaited(_loadSuggestionProfiles());
     } catch (error) {
       // Keep locally-created Tales visible if the feed is temporarily offline.
-      if (mounted && _localTales.isEmpty) {
+      if (mounted &&
+          requestGeneration == _talesRequestGeneration &&
+          _localTales.isEmpty) {
         setState(() => _talesLoadError = '$error');
       }
     } finally {
-      if (mounted) {
+      if (mounted && requestGeneration == _talesRequestGeneration) {
         setState(() {
           _loadingTales = false;
           _loadingMoreTales = false;
@@ -988,6 +1008,16 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
 
   List<_LocalTale> _rankTales(List<_LocalTale> input) {
     if (input.length < 2) return List<_LocalTale>.from(input);
+    // Public and Following are chronological social feeds. Re-ranking these
+    // pages locally by engagement made an older popular Tale stay above newly
+    // published content even after the API returned the fresh page. Only For
+    // You should apply recommendation scoring; the other feeds preserve the
+    // server cursor order so new Tales appear immediately and pagination is
+    // stable.
+    if (_taleFeed != 'for_you') {
+      return List<_LocalTale>.from(input)
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    }
     final now = DateTime.now();
     final preferred = _selectedTaleCategory == 'All'
         ? null
@@ -997,8 +1027,10 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
         0.0,
         now.difference(tale.createdAt).inMinutes / 60.0,
       );
-      final freshness =
-          math.exp(-ageHours / 48.0) * (_taleFeed == 'public' ? 2.4 : 2.8);
+      // For You should still feel alive: recent posts get a strong, quickly
+      // decaying signal so an old highly-engaged Tale cannot pin the first
+      // screen forever. Public/Following return above in chronological order.
+      final freshness = math.exp(-ageHours / 30.0) * 8.0;
       final engagement =
           math.log(
             1 +
@@ -1007,7 +1039,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
                 tale.retellCount * 2 +
                 tale.coTellCount,
           ) /
-          (_taleFeed == 'for_you' ? 1.5 : 0.8);
+          (_taleFeed == 'for_you' ? 2.2 : 0.8);
       final category = tale.category.trim().toLowerCase();
       final selectedCategoryBoost = preferred != null && category == preferred
           ? 2.5
@@ -1015,7 +1047,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
       final interestBoost =
           _taleFeed == 'for_you' &&
               _campInterests.any(
-                (interest) => interest.toLowerCase() == category,
+                (interest) => interest.trim().toLowerCase() == category,
               )
           ? 2.5
           : 0.0;
@@ -1411,7 +1443,8 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
               : '';
           final matchesCategory =
               _selectedTaleCategory == 'All' ||
-              tale.category == _selectedTaleCategory;
+              tale.category.trim().toLowerCase() ==
+                  _selectedTaleCategory.trim().toLowerCase();
           final matchesFeed = true;
           final matchesSearch =
               query.isEmpty ||
@@ -1981,7 +2014,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 14),
           Text(
             'Search for Tales, Campfires and people, or start with a quick filter.',
             style: TextStyle(color: colors.onSurfaceVariant),
@@ -2397,7 +2430,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
               menu: const SizedBox.shrink(),
             ),
             const SizedBox(height: 10),
-            Text(content, style: Theme.of(context).textTheme.bodyLarge),
+            CampTaleText(text: content, fontSize: 16),
             const SizedBox(height: 10),
             Divider(
               height: 1,
@@ -2689,26 +2722,28 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
               unawaited(_loadTales());
             },
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Browse by category',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+          const SizedBox(height: 14),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              _taleFeedDescription,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                fontSize: 12,
+                height: 1.25,
               ),
-              TextButton.icon(
-                onPressed: _editCampInterests,
-                icon: const Icon(Icons.tune_rounded, size: 17),
-                label: Text(
-                  _campInterests.isEmpty ? 'Personalise' : 'Edit interests',
-                ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              'Browse by category',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
               ),
-            ],
+            ),
           ),
           const SizedBox(height: 10),
           SizedBox(
@@ -3132,6 +3167,12 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
     );
   }
 
+  String get _taleFeedDescription => switch (_taleFeed) {
+    'following' => 'Tales from people you follow, including their public posts.',
+    'for_you' => 'Recommended Tales based on your interests, reading, and activity.',
+    _ => 'Public discovery: fresh Tales from followed creators and the wider community.',
+  };
+
   void _swipeSection(
     DragEndDetails details,
     List<String> values,
@@ -3347,9 +3388,12 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
                       : () => context.push(
                           '/camp/profile/${tale.threadOriginalAuthorId}',
                         ),
-                  onSourceTap: tale.threadId == null
+                  // A thread id is not a Tale id and cannot be used by the
+                  // public reader route. Opening the current part still
+                  // resolves the complete linked thread in the reader.
+                  onSourceTap: tale.id == null
                       ? null
-                      : () => context.push('/tale/${tale.threadId}'),
+                      : () => context.push('/tale/${tale.id}'),
                   mediaBuilder: (context, urls) =>
                       _buildTaleGallery(context, urls),
                 ),
@@ -3392,24 +3436,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
                 color: colors.outlineVariant.withValues(alpha: .35),
               ),
               const SizedBox(height: 8),
-              Row(
-                children: [
-                  Icon(
-                    Icons.visibility_outlined,
-                    size: 15,
-                    color: colors.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    '${formatTaleViewCount(tale.viewCount)} ${tale.viewCount == 1 ? 'view' : 'views'}',
-                    style: TextStyle(
-                      color: colors.onSurfaceVariant,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
+              CampTaleViewCount(count: tale.viewCount),
               const SizedBox(height: 4),
               Row(
                 children: [
@@ -4125,9 +4152,9 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
                                             ).colorScheme.onSurfaceVariant,
                                           ),
                                         ),
-                                      Text(
-                                        comment.text,
-                                        style: const TextStyle(height: 1.35),
+                                      CampTaleText(
+                                        text: comment.text,
+                                        fontSize: 16,
                                       ),
                                       Align(
                                         alignment: Alignment.centerRight,
@@ -4863,15 +4890,13 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
       );
     }
     if (_spaces.isEmpty) {
-      final isPlus = context.read<IapProvider>().status.isPlus;
       return _emptyState(
         context,
         icon: Icons.local_fire_department_rounded,
         title: 'No Campfires are live',
-        message: isPlus
-            ? 'There are no live Campfires in this region yet. Start one and invite people to join the conversation.'
-            : 'There are no live Campfires in this region yet. Griot Plus members can start the next one.',
-        action: isPlus ? 'Start a Campfire' : 'Get Griot Plus',
+        message:
+            'There are no live Campfires in this region yet. Start one and invite people to join the conversation.',
+        action: 'Start a Campfire',
       );
     }
     if (visibleSpaces.isEmpty) {
@@ -4951,13 +4976,6 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
   }
 
   Future<void> _showCreateSpace() async {
-    if (!context.read<IapProvider>().status.isPlus) {
-      final shouldOpenPlus = await showPlusRequiredDialog(context);
-      if (shouldOpenPlus && mounted) {
-        context.push('/settings/griot-plus');
-      }
-      return;
-    }
     if (!mounted) return;
     final created = await context.push<Map<String, dynamic>>(
       '/campfires/create',

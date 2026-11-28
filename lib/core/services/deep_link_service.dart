@@ -582,10 +582,14 @@ class DeepLinkService {
         return;
       }
       try {
-        await context.read<MessagingApiService>().joinCampfire(campfireId);
+        final resolvedCampfireId =
+            await context.read<MessagingApiService>().joinCampfire(
+              campfireId,
+            ) ??
+            campfireId;
         await _clearPendingDestination();
         _pushWithStableBackStack(
-          '/calls/$campfireId',
+          '/calls/$resolvedCampfireId',
           extra: {'type': 'space', 'mode': 'voice'},
           forceHomeBase: forceHomeBase,
         );

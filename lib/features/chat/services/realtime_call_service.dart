@@ -121,7 +121,19 @@ class RealtimeCallService {
   }
 
   Future<void> leave(String callId) async {
-    await apiClient.post('${ApiConfig.realtimeCalls}/$callId/leave');
+    try {
+      await apiClient.post('${ApiConfig.realtimeCalls}/$callId/leave');
+    } catch (error) {
+      // Older deployments exposed only PATCH /calls/:id.  Keep one-to-one
+      // hang-up reliable while rolling the leave endpoint out: both routes
+      // use the same server-side lifecycle transition and duplicate terminal
+      // events are ignored by the backend.
+      try {
+        await updateStatus(callId, 'ended');
+      } catch (_) {
+        rethrow;
+      }
+    }
   }
 
   Future<List<String>> inviteParticipants({

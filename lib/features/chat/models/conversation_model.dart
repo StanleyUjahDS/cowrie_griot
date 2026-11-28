@@ -149,8 +149,12 @@ class Conversation {
                     json['otherAvatarUrl'] ??
                     json['other_profile_url'] ??
                     json['otherProfileUrl'] ??
+                    json['other_profile_image_url'] ??
+                    json['otherProfileImageUrl'] ??
                     json['image_url'] ??
-                    json['imageUrl'])
+                    json['imageUrl'] ??
+                    json['avatar_url'] ??
+                    json['avatarUrl'])
                 ?.toString(),
         relationshipStatus:
             (json['relationship_status'] ?? json['relationshipStatus'])
@@ -206,6 +210,12 @@ class Conversation {
       nestedChannel?['avatarUrl'],
       json['other_avatar_url'],
       json['otherAvatarUrl'],
+      json['conversation_avatar_url'],
+      json['conversationAvatarUrl'],
+      json['group_image_url'],
+      json['groupImageUrl'],
+      json['channel_image_url'],
+      json['channelImageUrl'],
     ]);
 
     return Conversation(

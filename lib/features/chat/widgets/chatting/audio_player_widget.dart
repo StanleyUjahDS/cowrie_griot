@@ -20,6 +20,7 @@ class AudioPlayerWidget extends StatefulWidget {
 }
 
 class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
+  static AudioPlayer? _activePlayer;
   late AudioPlayer _player;
   AudioSession? _session;
   bool _isLoading = true;
@@ -69,6 +70,11 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
 
   Future<void> _play() async {
     try {
+      final previous = _activePlayer;
+      if (previous != null && previous != _player) {
+        await previous.pause();
+      }
+      _activePlayer = _player;
       final active = await _session?.setActive(true) ?? true;
       if (!active) throw StateError('Audio output is unavailable');
       if (_player.processingState == ProcessingState.completed) {
@@ -107,6 +113,15 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
 
   @override
   void dispose() {
+    if (identical(_activePlayer, _player)) {
+      // Audio playback belongs to the app, not to the screen that happened
+      // to render its controls. Keep the active player alive while the user
+      // navigates between chats, Camp, and the feed; a later player will
+      // pause it through `_play` before taking over. This mirrors the
+      // persistent mini-player behaviour users expect from social apps.
+      super.dispose();
+      return;
+    }
     _player.dispose();
     super.dispose();
   }
@@ -120,7 +135,11 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
         (widget.isMe ? Colors.white : colorScheme.primary);
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 7),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: widget.isMe ? .12 : .07),
+        borderRadius: BorderRadius.circular(16),
+      ),
       child: Row(
         children: [
           _isLoading
@@ -162,33 +181,27 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
                         ),
                       );
                     } else if (playing != true) {
-                      return IconButton(
-                        icon: Icon(Icons.play_arrow_rounded, color: color),
-                        iconSize: 32,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
+                      return _transportButton(
+                        icon: Icons.play_arrow_rounded,
+                        color: color,
                         onPressed: _play,
                       );
                     } else if (processingState != ProcessingState.completed) {
-                      return IconButton(
-                        icon: Icon(Icons.pause_rounded, color: color),
-                        iconSize: 32,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
+                      return _transportButton(
+                        icon: Icons.pause_rounded,
+                        color: color,
                         onPressed: _player.pause,
                       );
                     } else {
-                      return IconButton(
-                        icon: Icon(Icons.replay_rounded, color: color),
-                        iconSize: 32,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
+                      return _transportButton(
+                        icon: Icons.replay_rounded,
+                        color: color,
                         onPressed: _play,
                       );
                     }
                   },
                 ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 10),
           Expanded(
             child: StreamBuilder<Duration>(
               stream: _player.positionStream,
@@ -213,7 +226,7 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
                       thumbRadius: 6,
                       timeLabelTextStyle: theme.textTheme.labelSmall?.copyWith(
                         color: color.withValues(alpha: 0.7),
-                        fontSize: 9,
+                        fontSize: 10,
                         fontWeight: FontWeight.bold,
                       ),
                       timeLabelPadding: 4,
@@ -224,6 +237,27 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _transportButton({
+    required IconData icon,
+    required Color color,
+    required VoidCallback onPressed,
+  }) {
+    return SizedBox(
+      width: 42,
+      height: 42,
+      child: IconButton.filled(
+        tooltip: icon == Icons.pause_rounded ? 'Pause' : 'Play audio',
+        onPressed: onPressed,
+        style: IconButton.styleFrom(
+          backgroundColor: color,
+          foregroundColor: widget.isMe ? Colors.black : Colors.white,
+          padding: EdgeInsets.zero,
+        ),
+        icon: Icon(icon, size: 23),
       ),
     );
   }

@@ -186,6 +186,56 @@ class AppRouter {
         builder: (context, state) =>
             TalePublicScreen(taleId: state.pathParameters['taleId']!),
       ),
+
+      // Keep concrete creation routes ahead of the generic Camp deep-link
+      // routes below.  GoRouter otherwise treats `create` as a destination
+      // ID and opens the Tale reader/recovery screen instead of the composer.
+      GoRoute(
+        path: '/campfires/create',
+        builder: (context, state) {
+          final extra = state.extra;
+          final options = extra is Map
+              ? Map<String, dynamic>.from(extra)
+              : const <String, dynamic>{};
+          return CreateCampfireScreen(
+            conversationId: options['conversationId']?.toString(),
+            conversationType: options['conversationType']?.toString(),
+          );
+        },
+      ),
+      GoRoute(
+        path: '/campfires/tales/create',
+        builder: (context, state) {
+          final extra = state.extra;
+          final draftId = extra is Map ? extra['draftId']?.toString() : null;
+          return CreateTaleScreen(
+            draftId: draftId,
+            initialText: extra is Map ? extra['initialText']?.toString() : null,
+            initialThreadId: extra is Map
+                ? extra['initialThreadId']?.toString()
+                : null,
+            initialRetellOfTaleId: extra is Map
+                ? extra['initialRetellOfTaleId']?.toString()
+                : null,
+            initialReferenceText: extra is Map
+                ? extra['initialReferenceText']?.toString()
+                : null,
+            initialReferenceLabel: extra is Map
+                ? extra['initialReferenceLabel']?.toString()
+                : null,
+            initialReferenceMediaUrls:
+                extra is Map && extra['initialReferenceMediaUrls'] is List
+                ? (extra['initialReferenceMediaUrls'] as List)
+                      .map((item) => item.toString())
+                      .where((item) => item.isNotEmpty)
+                      .toList()
+                : const [],
+            composerTitle: extra is Map
+                ? extra['composerTitle']?.toString()
+                : null,
+          );
+        },
+      ),
       GoRoute(
         path: '/campfires/:destinationId',
         builder: (context, state) =>
@@ -964,56 +1014,6 @@ class AppRouter {
               title: title,
               openParticipants: openParticipants,
             ),
-          );
-        },
-      ),
-
-      // Campfire creation is outside the navigation shell so this is a true
-      // full-screen form and never renders behind Griot's bottom bar.
-      GoRoute(
-        path: '/campfires/create',
-        builder: (context, state) {
-          final extra = state.extra;
-          final options = extra is Map
-              ? Map<String, dynamic>.from(extra)
-              : const <String, dynamic>{};
-          return CreateCampfireScreen(
-            conversationId: options['conversationId']?.toString(),
-            conversationType: options['conversationType']?.toString(),
-          );
-        },
-      ),
-
-      GoRoute(
-        path: '/campfires/tales/create',
-        builder: (context, state) {
-          final extra = state.extra;
-          final draftId = extra is Map ? extra['draftId']?.toString() : null;
-          return CreateTaleScreen(
-            draftId: draftId,
-            initialText: extra is Map ? extra['initialText']?.toString() : null,
-            initialThreadId: extra is Map
-                ? extra['initialThreadId']?.toString()
-                : null,
-            initialRetellOfTaleId: extra is Map
-                ? extra['initialRetellOfTaleId']?.toString()
-                : null,
-            initialReferenceText: extra is Map
-                ? extra['initialReferenceText']?.toString()
-                : null,
-            initialReferenceLabel: extra is Map
-                ? extra['initialReferenceLabel']?.toString()
-                : null,
-            initialReferenceMediaUrls:
-                extra is Map && extra['initialReferenceMediaUrls'] is List
-                ? (extra['initialReferenceMediaUrls'] as List)
-                      .map((item) => item.toString())
-                      .where((item) => item.isNotEmpty)
-                      .toList()
-                : const [],
-            composerTitle: extra is Map
-                ? extra['composerTitle']?.toString()
-                : null,
           );
         },
       ),

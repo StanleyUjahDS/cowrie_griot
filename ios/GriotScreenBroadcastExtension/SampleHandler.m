@@ -6,7 +6,11 @@
 //
 
 #import "SampleHandler.h"
-#import "ZGScreenCaptureManager.h"
+#import <ZegoExpressEngine/ZegoExpressDefines.h>
+#import <ZegoExpressEngine/ZegoExpressEventHandler.h>
+
+@interface SampleHandler () <ZegoReplayKitExtHandler>
+@end
 
 @implementation SampleHandler
 
@@ -31,7 +35,13 @@
     //
     // 本 Demo 已将调用 ZegoExpressEngine SDK 的逻辑都封装在了 [ZGScreenCaptureManager] 类中
     // 请参考该类以在您自己的项目中实现 [SampleHandler]
-    [[ZGScreenCaptureManager sharedManager] startBroadcastWithAppGroup:@"group.com.griotcowrie.griot_cowrie" sampleHandler:self];
+    // Use ZEGO's supported cross-process ReplayKit bridge. It shares the
+    // host engine's room/stream parameters through the App Group and avoids
+    // creating a second, unsynchronised engine inside the extension.
+    if (@available(iOS 12.0, *)) {
+        [ZegoReplayKitExt.sharedInstance setupWithDelegate:self
+                                                  appGroup:@"group.com.griotcowrie.griot_cowrie"];
+    }
 }
 
 - (void)broadcastPaused {
@@ -44,11 +54,38 @@
 
 - (void)broadcastFinished {
     // User has requested to finish the broadcast.
-    [[ZGScreenCaptureManager sharedManager] stopBroadcast:nil];
+    if (@available(iOS 12.0, *)) {
+        [ZegoReplayKitExt.sharedInstance finished];
+    }
 }
 
 - (void)processSampleBuffer:(CMSampleBufferRef)sampleBuffer withType:(RPSampleBufferType)sampleBufferType {
-    [[ZGScreenCaptureManager sharedManager] handleSampleBuffer:sampleBuffer withType:sampleBufferType];
+    if (@available(iOS 12.0, *)) {
+        [ZegoReplayKitExt.sharedInstance sendSampleBuffer:sampleBuffer
+                                                 withType:sampleBufferType];
+    }
+}
+
+- (void)broadcastFinished:(ZegoReplayKitExt *)broadcast
+                    reason:(ZegoReplayKitExtReason)reason {
+    if (@available(iOS 12.0, *)) {
+        NSString *message = @"Screen sharing ended.";
+        switch (reason) {
+            case ZegoReplayKitExtReasonConnectFail:
+                message = @"Screen sharing could not connect to the call.";
+                break;
+            case ZegoReplayKitExtReasonDisconnect:
+                message = @"Screen sharing disconnected from the call.";
+                break;
+            case ZegoReplayKitExtReasonHostStop:
+                message = @"Screen sharing stopped by the call.";
+                break;
+        }
+        NSError *error = [NSError errorWithDomain:@"GriotScreenShare"
+                                             code:0
+                                         userInfo:@{NSLocalizedDescriptionKey: message}];
+        [self finishBroadcastWithError:error];
+    }
 }
 
 @end

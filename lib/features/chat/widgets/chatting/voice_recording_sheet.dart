@@ -16,6 +16,7 @@ class VoiceRecordingSheet extends StatefulWidget {
   final String conversationId;
   final String? replyToMessageId;
   final Future<void> Function(String filePath, String caption)? onSend;
+  final bool fullScreenPreview;
 
   const VoiceRecordingSheet({
     super.key,
@@ -23,6 +24,7 @@ class VoiceRecordingSheet extends StatefulWidget {
     required this.conversationId,
     this.replyToMessageId,
     this.onSend,
+    this.fullScreenPreview = false,
   });
 
   static void show(
@@ -30,6 +32,7 @@ class VoiceRecordingSheet extends StatefulWidget {
     required String conversationId,
     String? replyToMessageId,
     Future<void> Function(String filePath, String caption)? onSend,
+    bool fullScreenPreview = false,
   }) {
     final hostContext = context;
     showModalBottomSheet(
@@ -41,6 +44,7 @@ class VoiceRecordingSheet extends StatefulWidget {
         conversationId: conversationId,
         replyToMessageId: replyToMessageId,
         onSend: onSend,
+        fullScreenPreview: fullScreenPreview,
       ),
     );
   }
@@ -195,6 +199,7 @@ class _VoiceRecordingSheetState extends State<VoiceRecordingSheet>
             hostContext,
             filePath: path,
             type: MessageType.voice,
+            fullScreen: widget.fullScreenPreview,
             onSend: (caption) async {
               if (onSend != null) {
                 await onSend(path, caption);
@@ -301,35 +306,60 @@ class _VoiceRecordingSheetState extends State<VoiceRecordingSheet>
             ),
             const SizedBox(height: 32),
             Text(
-              'Recording Voice Message',
+              'Record voice message',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w800,
               ),
             ),
-            const SizedBox(height: 40),
-            Stack(
-              alignment: Alignment.center,
-              children: [
-                Container(
-                  width: 80,
-                  height: 80,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: colorScheme.surface,
-                    border: Border.all(
-                      color: colorScheme.primary.withValues(alpha: 0.2),
-                      width: 2,
+            const SizedBox(height: 26),
+            AnimatedBuilder(
+              animation: _animationController,
+              builder: (context, child) {
+                final pulse = _isRecording
+                    ? 1 + (_animationController.value * .08)
+                    : 1.0;
+                return Transform.scale(
+                  scale: pulse,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 18,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colorScheme.primary.withValues(alpha: .08),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: colorScheme.primary.withValues(alpha: .18),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: List.generate(9, (index) {
+                        final wave =
+                            8 +
+                            (((index + 1) * 7) % 18) *
+                                (_isRecording
+                                    ? (.65 + _animationController.value * .35)
+                                    : .55);
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            width: 4,
+                            height: wave,
+                            decoration: BoxDecoration(
+                              color: colorScheme.primary,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                        );
+                      }),
                     ),
                   ),
-                  child: Icon(
-                    Icons.mic_rounded,
-                    color: colorScheme.primary,
-                    size: 40,
-                  ),
-                ),
-              ],
+                );
+              },
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 20),
             Text(
               _formatDuration(_recordDuration),
               style: theme.textTheme.headlineMedium?.copyWith(
@@ -342,7 +372,7 @@ class _VoiceRecordingSheetState extends State<VoiceRecordingSheet>
             Text(
               _isStarting
                   ? 'Starting microphone...'
-                  : 'Recording in progress...',
+                  : 'Recording in progress. Stop when you are ready.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),

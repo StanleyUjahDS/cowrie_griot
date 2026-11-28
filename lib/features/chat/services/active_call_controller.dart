@@ -97,7 +97,14 @@ class ActiveCallController extends ChangeNotifier {
         await subscription.cancel();
       }
       _subscriptions.clear();
-      await connecting;
+      // A failed/aborted token exchange must not prevent the authoritative
+      // leave from reaching the server.  The local media can be torn down
+      // even when `connecting` completed with an error.
+      try {
+        await connecting;
+      } catch (error) {
+        debugPrint('Call connection ended during cleanup: $error');
+      }
       final signaling = () async {
         final id = callId();
         if (id != null) {

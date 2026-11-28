@@ -12,12 +12,14 @@ class MediaPreviewSheet extends StatefulWidget {
   final String filePath;
   final MessageType type;
   final Future<void> Function(String caption) onSend;
+  final bool fullScreen;
 
   const MediaPreviewSheet({
     super.key,
     required this.filePath,
     required this.type,
     required this.onSend,
+    this.fullScreen = false,
   });
 
   static Future<void> show(
@@ -25,13 +27,20 @@ class MediaPreviewSheet extends StatefulWidget {
     required String filePath,
     required MessageType type,
     required Future<void> Function(String caption) onSend,
+    bool fullScreen = false,
   }) {
     return showModalBottomSheet(
       context: context,
+      useRootNavigator: true,
+      useSafeArea: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) =>
-          MediaPreviewSheet(filePath: filePath, type: type, onSend: onSend),
+      builder: (_) => MediaPreviewSheet(
+        filePath: filePath,
+        type: type,
+        onSend: onSend,
+        fullScreen: fullScreen,
+      ),
     );
   }
 
@@ -125,7 +134,9 @@ class _MediaPreviewSheetState extends State<MediaPreviewSheet> {
                 const SizedBox(height: 16),
                 ConstrainedBox(
                   constraints: BoxConstraints(
-                    maxHeight: MediaQuery.sizeOf(context).height * 0.34,
+                    maxHeight:
+                        MediaQuery.sizeOf(context).height *
+                        (widget.fullScreen ? 0.82 : 0.34),
                   ),
                   child: isImage
                       ? ClipRRect(
@@ -217,9 +228,7 @@ class _MediaPreviewSheetState extends State<MediaPreviewSheet> {
                         ),
                         child: Text(
                           'Cancel',
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelLarge
+                          style: Theme.of(context).textTheme.labelLarge
                               ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                       ),
@@ -245,9 +254,7 @@ class _MediaPreviewSheetState extends State<MediaPreviewSheet> {
                             : const Icon(Icons.send_rounded),
                         label: Text(
                           _isSending ? 'Sending…' : 'Send',
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelLarge
+                          style: Theme.of(context).textTheme.labelLarge
                               ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                       ),

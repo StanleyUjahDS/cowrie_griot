@@ -10,6 +10,7 @@ class AttachmentSheet extends StatelessWidget {
   final VoidCallback? onLocation;
   final VoidCallback? onContact;
   final VoidCallback? onTip;
+  final VoidCallback? onSticker;
 
   const AttachmentSheet({
     super.key,
@@ -20,6 +21,7 @@ class AttachmentSheet extends StatelessWidget {
     this.onLocation,
     this.onContact,
     this.onTip,
+    this.onSticker,
   });
 
   @override
@@ -119,6 +121,15 @@ class AttachmentSheet extends StatelessWidget {
                     icon: Icons.volunteer_activism_rounded,
                     label: 'Payment',
                     onTap: onTip!,
+                  ),
+                ),
+              if (onSticker != null)
+                SizedBox(
+                  width: 85,
+                  child: AttachmentOption(
+                    icon: Icons.emoji_emotions_rounded,
+                    label: 'Sticker',
+                    onTap: onSticker!,
                   ),
                 ),
             ],

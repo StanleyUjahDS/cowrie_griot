@@ -40,6 +40,7 @@ static ZGScreenCaptureManager *_sharedManager = nil;
 
 // for demo
 @property (nonatomic, assign) BOOL onlyCaptureVideo;
+@property (nonatomic, assign) BOOL stopping;
 
 @end
 
@@ -58,6 +59,7 @@ static ZGScreenCaptureManager *_sharedManager = nil;
 }
 
 - (void)startBroadcastWithAppGroup:(NSString *)appGroup sampleHandler:(RPBroadcastSampleHandler *)sampleHandler {
+    self.stopping = NO;
     self.sampleHandler = sampleHandler;
     self.appGroup = appGroup;
     self.userDefaults = [[NSUserDefaults alloc] initWithSuiteName:_appGroup];
@@ -80,6 +82,23 @@ static ZGScreenCaptureManager *_sharedManager = nil;
 }
 
 - (void)stopBroadcast:(void(^_Nullable)(void))completion {
+    if (self.stopping) {
+        if (completion) {
+            completion();
+        }
+        return;
+    }
+    self.stopping = YES;
+    // End ReplayKit immediately. Waiting for ZEGO's engine destruction can
+    // leave iOS showing the red “Broadcasting” indicator after the host call
+    // has already ended.
+    RPBroadcastSampleHandler *handler = self.sampleHandler;
+    if (handler) {
+        #pragma clang diagnostic push
+        #pragma clang diagnostic ignored "-Wnonnull"
+        [handler finishBroadcastWithError:nil];
+        #pragma clang diagnostic pop
+    }
     [[ZegoExpressEngine sharedEngine] stopPublishingStream];
     [[ZegoExpressEngine sharedEngine] logoutRoom:self.roomID];
     [ZegoExpressEngine destroyEngine:^{
@@ -112,18 +131,7 @@ static ZGScreenCaptureManager *_sharedManager = nil;
 static void onBroadcastFinish(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
 
     // Stop broadcast
-    [[ZGScreenCaptureManager sharedManager] stopBroadcast:^{
-        RPBroadcastSampleHandler *handler = [ZGScreenCaptureManager sharedManager].sampleHandler;
-        if (handler) {
-            // Finish broadcast extension process with no error
-            #pragma clang diagnostic push
-            #pragma clang diagnostic ignored "-Wnonnull"
-            [handler finishBroadcastWithError:nil];
-            #pragma clang diagnostic pop
-        } else {
-            NSLog(@"⚠️ RPBroadcastSampleHandler is null, can not stop broadcast upload extension process");
-        }
-    }];
+    [[ZGScreenCaptureManager sharedManager] stopBroadcast:nil];
 }
 
 // Set some config for engine

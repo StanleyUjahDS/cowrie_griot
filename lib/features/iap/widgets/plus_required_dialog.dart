@@ -66,7 +66,7 @@ Future<bool> showPlusRequiredDialog(BuildContext context) async {
                           ),
                           const SizedBox(height: 5),
                           Text(
-                            'A Griot Plus feature',
+                            'Only Griot Plus members can host Campfires',
                             style: textTheme.bodyMedium?.copyWith(
                               color: colors.primary,
                               fontWeight: FontWeight.w800,
@@ -79,7 +79,7 @@ Future<bool> showPlusRequiredDialog(BuildContext context) async {
                 ),
                 const SizedBox(height: 18),
                 Text(
-                  'Bring people together around a topic, story, or idea. Browse and join live Campfires for free.',
+                  'You can browse and join live Campfires for free. Upgrade to Griot Plus to start or schedule your own voice or video Campfire.',
                   style: textTheme.bodyMedium?.copyWith(
                     color: colors.onSurfaceVariant,
                     height: 1.4,

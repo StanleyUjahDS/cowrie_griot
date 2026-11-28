@@ -102,3 +102,145 @@ class ConversationMessagesLoading extends StatelessWidget {
     );
   }
 }
+
+/// Card-shaped placeholder for channel posts while the first page is being
+/// fetched. Keeping the card geometry visible prevents a blank page followed
+/// by a sudden layout jump when posts arrive.
+class ChannelPostsLoading extends StatelessWidget {
+  const ChannelPostsLoading({super.key, this.count = 3});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final base = colors.surfaceContainerHighest.withValues(alpha: .42);
+    final highlight = colors.onSurface.withValues(alpha: .08);
+    return ListView.separated(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+      itemCount: count,
+      separatorBuilder: (_, _) => const SizedBox(height: 14),
+      itemBuilder: (_, index) => Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: base,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: colors.outline.withValues(alpha: .12)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                _loadingBlock(40, 40, base, highlight, radius: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _loadingBlock(150 - (index * 18), 14, base, highlight),
+                ),
+                _loadingBlock(24, 24, base, highlight, radius: 12),
+              ],
+            ),
+            const SizedBox(height: 16),
+            _loadingBlock(double.infinity, 14, base, highlight),
+            const SizedBox(height: 8),
+            _loadingBlock(230 - (index * 20), 14, base, highlight),
+            const SizedBox(height: 16),
+            _loadingBlock(
+              double.infinity,
+              index.isEven ? 170 : 72,
+              base,
+              highlight,
+              radius: 14,
+            ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: List.generate(
+                4,
+                (_) => _loadingBlock(42, 12, base, highlight),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static Widget _loadingBlock(
+    double width,
+    double height,
+    Color base,
+    Color highlight, {
+    double radius = 8,
+  }) {
+    return Container(
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            color: base,
+            borderRadius: BorderRadius.circular(radius),
+          ),
+        )
+        .animate(onPlay: (controller) => controller.repeat())
+        .shimmer(duration: 1200.ms, color: highlight);
+  }
+}
+
+/// Compact placeholder for comments in a channel post bottom sheet.
+class ChannelCommentsLoading extends StatelessWidget {
+  const ChannelCommentsLoading({super.key, this.count = 5});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final base = colors.surfaceContainerHighest.withValues(alpha: .42);
+    final highlight = colors.onSurface.withValues(alpha: .08);
+    return ListView.separated(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      itemCount: count,
+      separatorBuilder: (_, _) => const SizedBox(height: 18),
+      itemBuilder: (_, index) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _loadingBlock(36, 36, base, highlight, radius: 18),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _loadingBlock(110 - (index % 2) * 18, 13, base, highlight),
+                const SizedBox(height: 8),
+                _loadingBlock(double.infinity, 13, base, highlight),
+                const SizedBox(height: 7),
+                _loadingBlock(170 - (index % 3) * 22, 13, base, highlight),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static Widget _loadingBlock(
+    double width,
+    double height,
+    Color base,
+    Color highlight, {
+    double radius = 8,
+  }) {
+    return Container(
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            color: base,
+            borderRadius: BorderRadius.circular(radius),
+          ),
+        )
+        .animate(onPlay: (controller) => controller.repeat())
+        .shimmer(duration: 1200.ms, color: highlight);
+  }
+}

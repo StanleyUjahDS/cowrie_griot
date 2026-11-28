@@ -306,12 +306,15 @@ class _AppLoadingScreenState extends State<AppLoadingScreen> {
   // ==========================================================
 
   Widget _buildAnimation(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return SizedBox(
-      width: 240,
-      height: 240,
-      child: Stack(
+    // Full-screen operations use the same branded loader as app launch. A
+    // separate operation icon made navigation feel like a second splash.
+    return const SizedBox(
+      width: 140,
+      height: 140,
+      child: Center(child: GriotLoader(size: 104, strokeWidth: 4)),
+    );
+    /*
+      Stack(
         alignment: Alignment.center,
         children: [
           // ==================================================
@@ -438,7 +441,7 @@ class _AppLoadingScreenState extends State<AppLoadingScreen> {
               .rotate(duration: 2600.ms),
         ],
       ),
-    );
+    );*/
   }
 
   // ==========================================================

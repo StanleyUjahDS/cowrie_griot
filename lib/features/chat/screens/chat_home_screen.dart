@@ -64,6 +64,7 @@ class _ChatHomeViewState extends State<_ChatHomeView>
   int _lastNavRefreshNonce = 0;
   Map<String, String> _drafts = const <String, String>{};
   late final AnimationController _statusPulseController;
+  final Set<HubSection> _warmedSections = <HubSection>{};
 
   @override
   void initState() {
@@ -88,7 +89,7 @@ class _ChatHomeViewState extends State<_ChatHomeView>
       // window decide whether a network refresh is needed. Forcing a complete
       // refresh every time this shell remounts makes the list visibly reload
       // when returning from a conversation. Pull-to-refresh remains explicit.
-      messaging.loadConversations();
+      unawaited(_loadAndWarmConversations(messaging));
       unawaited(context.read<StoriesProvider>().load());
       if (messaging.receivedRequests.isEmpty &&
           messaging.sentRequests.isEmpty) {
@@ -98,6 +99,57 @@ class _ChatHomeViewState extends State<_ChatHomeView>
         messaging.loadFriends();
       }
     });
+  }
+
+  /// Warm the first page of the visible conversation list in the background.
+  ///
+  /// Conversation cards already come from the local cache, but the detail
+  /// screen used to start its message request only after navigation. That
+  /// produced an empty/jumping thread on every cold open. Loading a small
+  /// recent slice here means the detail screen can paint immediately while
+  /// the socket continues to reconcile newer messages.
+  Future<void> _loadAndWarmConversations(MessagingProvider provider) async {
+    await provider.loadConversations();
+    if (!mounted) return;
+    unawaited(_warmSection(selectedHub, provider));
+  }
+
+  Future<void> _warmSection(
+    HubSection section,
+    MessagingProvider provider,
+  ) async {
+    if (!_warmedSections.add(section)) return;
+
+    final conversations = getFilteredConversations(provider, section)
+        .where((conversation) => conversation.id.trim().isNotEmpty)
+        .take(6)
+        .toList(growable: false);
+    try {
+      // Keep this bounded: warming a few recent threads removes the first-open
+      // delay without issuing one request for every historical conversation.
+      await Future.wait(
+        conversations.map(
+          (conversation) => conversation.type == ConversationType.channel
+              ? provider.loadChannelPosts(conversation.id)
+              : provider.loadMessagesIfStale(conversation.id),
+        ),
+      );
+    } finally {
+      if (mounted) _warmedSections.remove(section);
+    }
+  }
+
+  void _openConversation(Conversation conversation) {
+    // Start the request before the route transition. The detail screen will
+    // render from this provider/cache immediately instead of fetching only
+    // after its first frame.
+    final provider = context.read<MessagingProvider>();
+    unawaited(
+      conversation.type == ConversationType.channel
+          ? provider.loadChannelPosts(conversation.id)
+          : provider.loadMessagesIfStale(conversation.id),
+    );
+    context.push('/conversation/${conversation.id}', extra: conversation);
   }
 
   Future<void> _loadDrafts() async {
@@ -153,6 +205,16 @@ class _ChatHomeViewState extends State<_ChatHomeView>
         _lastNavRefreshNonce = navigation.refreshNonce;
         unawaited(
           context.read<MessagingProvider>().loadConversations(force: true),
+        );
+        unawaited(
+          context.read<MessagingProvider>().loadConversations().then((_) {
+            if (mounted) {
+              _warmedSections.clear();
+              unawaited(
+                _warmSection(selectedHub, context.read<MessagingProvider>()),
+              );
+            }
+          }),
         );
       }
     }
@@ -807,6 +869,12 @@ class _ChatHomeViewState extends State<_ChatHomeView>
         setState(() {
           selectedHub = HubSection.values[index];
         });
+        unawaited(
+          _warmSection(
+            HubSection.values[index],
+            context.read<MessagingProvider>(),
+          ),
+        );
       },
       itemCount: HubSection.values.length,
       itemBuilder: (context, sectionIndex) {
@@ -906,8 +974,7 @@ class _ChatHomeViewState extends State<_ChatHomeView>
                           provider.typingUsers[conv.id]?.isNotEmpty == true,
                       draftText: _drafts[conv.id],
                       isPinned: provider.isConversationPinned(conv.id),
-                      onTap: () =>
-                          context.push('/conversation/${conv.id}', extra: conv),
+                      onTap: () => _openConversation(conv),
                       onLongPress: () => showConversationActionsSheet(
                         context: context,
                         isPinned: provider.isConversationPinned(conv.id),
@@ -925,8 +992,7 @@ class _ChatHomeViewState extends State<_ChatHomeView>
                     item = group_widgets.GroupListItem(
                       conversation: conv,
                       isPinned: provider.isConversationPinned(conv.id),
-                      onTap: () =>
-                          context.push('/conversation/${conv.id}', extra: conv),
+                      onTap: () => _openConversation(conv),
                       onPinToggle: () {
                         provider.toggleConversationPin(conv.id);
                       },
@@ -935,8 +1001,7 @@ class _ChatHomeViewState extends State<_ChatHomeView>
                   } else if (type == ConversationType.channel) {
                     item = ChannelListItem(
                       conversation: conv,
-                      onTap: () =>
-                          context.push('/conversation/${conv.id}', extra: conv),
+                      onTap: () => _openConversation(conv),
                       isPinned: provider.isConversationPinned(conv.id),
                       onPinToggle: () {
                         provider.toggleConversationPin(conv.id);
@@ -1043,8 +1108,7 @@ class _ChatHomeViewState extends State<_ChatHomeView>
               time: _formatTime(conv.updatedAt),
               isTyping: provider.typingUsers[conv.id]?.isNotEmpty == true,
               isPinned: provider.isConversationPinned(conv.id),
-              onTap: () =>
-                  context.push('/conversation/${conv.id}', extra: conv),
+              onTap: () => _openConversation(conv),
               onPinToggle: () {
                 provider.toggleConversationPin(conv.id);
               },
@@ -1058,8 +1122,7 @@ class _ChatHomeViewState extends State<_ChatHomeView>
             (conv) => group_widgets.GroupListItem(
               conversation: conv,
               isPinned: provider.isConversationPinned(conv.id),
-              onTap: () =>
-                  context.push('/conversation/${conv.id}', extra: conv),
+              onTap: () => _openConversation(conv),
               onPinToggle: () {
                 provider.toggleConversationPin(conv.id);
               },
@@ -1072,8 +1135,7 @@ class _ChatHomeViewState extends State<_ChatHomeView>
           ...channelResults.map(
             (conv) => ChannelListItem(
               conversation: conv,
-              onTap: () =>
-                  context.push('/conversation/${conv.id}', extra: conv),
+              onTap: () => _openConversation(conv),
               isPinned: provider.isConversationPinned(conv.id),
               onPinToggle: () {
                 provider.toggleConversationPin(conv.id);

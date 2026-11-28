@@ -10,8 +10,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../core/services/notification_service.dart';
-import '../../../core/ui/scaffolds/gradient_scaffold.dart';
+import '../../../../core/services/push_notification_service.dart';
 import '../../../core/ui/widgets/griot_loader.dart';
+import '../../../core/ui/scaffolds/gradient_scaffold.dart';
 import '../../../core/ui/widgets/griot_avatar.dart';
 import '../../../core/ui/widgets/griot_plus_badge.dart';
 import '../../../core/ui/widgets/griot_pioneer_badge.dart';
@@ -33,6 +34,7 @@ import '../widgets/chat_loading.dart';
 import '../widgets/chatting/tip_sheet.dart';
 import '../widgets/chatting/voice_recording_sheet.dart';
 import '../widgets/conversation_call_button.dart';
+import '../widgets/conversation_notification_settings_sheet.dart';
 import '../widgets/chat_wallpaper.dart';
 
 class DMChatScreen extends StatefulWidget {
@@ -136,11 +138,6 @@ class _DMChatScreenState extends State<DMChatScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) context.read<MessagingProvider>().markNotificationsSeen();
     });
-    if (widget.initialMessageId != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _jumpToMessage(widget.initialMessageId!);
-      });
-    }
     controller.addListener(_onComposerChanged);
     scrollController.addListener(_onScrollChanged);
     _conversationId = widget.conversationId ?? widget.initialConversation?.id;
@@ -150,11 +147,15 @@ class _DMChatScreenState extends State<DMChatScreen> {
         ? null
         : Map<String, dynamic>.from(widget.initialStoryReply!);
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       final provider = Provider.of<MessagingProvider>(context, listen: false);
       if (_conversationId != null) {
-        _initConversationById(_conversationId!);
+        await _initConversationById(_conversationId!);
+        if (mounted && widget.initialMessageId != null) {
+          await provider.loadMessagesIfStale(_conversationId!);
+          await _jumpToMessage(widget.initialMessageId!);
+        }
       } else if (widget.userId != null) {
         _initDirectConversation();
       }
@@ -221,13 +222,18 @@ class _DMChatScreenState extends State<DMChatScreen> {
   }
 
   Future<void> _initConversationById(String conversationId) async {
+    unawaited(
+      PushNotificationService.instance.clearConversationNotifications(
+        conversationId,
+      ),
+    );
     await _restoreDraft(conversationId);
     _applyInitialStoryReply();
     if (!mounted) return;
     final provider = Provider.of<MessagingProvider>(context, listen: false);
     final apiService = context.read<MessagingApiService>();
     provider.joinConversation(conversationId);
-    unawaited(provider.loadMessagesIfStale(conversationId));
+    await provider.loadMessagesIfStale(conversationId);
     provider.loadPinnedMessages(conversationId);
 
     if (_conversation == null) {
@@ -692,12 +698,18 @@ class _DMChatScreenState extends State<DMChatScreen> {
 
   void _scrollToBottom() {
     Future.delayed(const Duration(milliseconds: 100), () {
-      if (!scrollController.hasClients) return;
-      scrollController.animateTo(
-        scrollController.position.minScrollExtent,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-      );
+      if (!mounted || !scrollController.hasClients) return;
+      try {
+        unawaited(
+          scrollController.animateTo(
+            scrollController.position.minScrollExtent,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      } catch (_) {
+        // The route may be removed between the delayed callback and attach.
+      }
     });
   }
 
@@ -859,6 +871,19 @@ class _DMChatScreenState extends State<DMChatScreen> {
                 onTap: () {
                   Navigator.pop(context);
                   _showMessageSearch();
+                },
+              ),
+              _buildOptionTile(
+                icon: Icons.notifications_off_outlined,
+                label: 'Message notifications',
+                onTap: () {
+                  Navigator.pop(context);
+                  if (_conversationId != null) {
+                    showConversationNotificationSettingsSheet(
+                      this.context,
+                      conversationId: _conversationId!,
+                    );
+                  }
                 },
               ),
               _buildOptionTile(
@@ -1272,7 +1297,7 @@ class _DMChatScreenState extends State<DMChatScreen> {
                       ),
                     Expanded(
                       child: (cid == null && otherUser == null)
-                          ? const Center(child: GriotLoader())
+                          ? const ConversationMessagesLoading()
                           : Stack(
                               children: [
                                 if (cid != null &&

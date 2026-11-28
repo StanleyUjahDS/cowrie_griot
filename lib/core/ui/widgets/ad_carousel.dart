@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../../config/app_config.dart';
 import '../../services/ad_service.dart';
+import 'native_ad.dart';
 
 enum CarouselItemType { ad, feature }
 
@@ -40,15 +40,8 @@ class GriotAdCarousel extends StatefulWidget {
 
 class _GriotAdCarouselState extends State<GriotAdCarousel> {
   final PageController _pageController = PageController(viewportFraction: 1);
-  final Map<int, NativeAd> _loadedAds = {};
-  final Set<int> _loadingIndices = {};
   Timer? _autoSwipeTimer;
   int _currentPage = 0;
-
-  // Track theme properties to detect changes
-  Brightness? _lastBrightness;
-  Color? _lastPrimaryColor;
-  Color? _lastSurfaceColor;
 
   List<CarouselItem> get _displayItems =>
       AppConfig.adsEnabled && AdService.instance.canRequestAds
@@ -68,38 +61,10 @@ class _GriotAdCarouselState extends State<GriotAdCarousel> {
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    // Check if theme has changed to reload ads with new colors
-    if (_lastBrightness != theme.brightness ||
-        _lastPrimaryColor != colorScheme.primary ||
-        _lastSurfaceColor != colorScheme.surface) {
-      _lastBrightness = theme.brightness;
-      _lastPrimaryColor = colorScheme.primary;
-      _lastSurfaceColor = colorScheme.surface;
-
-      // Dispose and clear existing ads so they reload with new theme colors
-      for (var ad in _loadedAds.values) {
-        ad.dispose();
-      }
-      _loadedAds.clear();
-      _loadingIndices.clear();
-      if (mounted) setState(() {});
-    }
-  }
-
-  @override
   void dispose() {
     AdService.instance.removeListener(_onAdsReady);
     _stopAutoSwipe();
     _pageController.dispose();
-    for (var ad in _loadedAds.values) {
-      ad.dispose();
-    }
     super.dispose();
   }
 
@@ -120,56 +85,6 @@ class _GriotAdCarouselState extends State<GriotAdCarousel> {
 
   void _stopAutoSwipe() {
     _autoSwipeTimer?.cancel();
-  }
-
-  void _loadAd(int index) {
-    if (!AdService.instance.canRequestAds) {
-      return;
-    }
-    if (_loadedAds.containsKey(index) || _loadingIndices.contains(index)) {
-      return;
-    }
-
-    _loadingIndices.add(index);
-    final colorScheme = Theme.of(context).colorScheme;
-
-    NativeAd(
-      adUnitId: AppConfig.nativeAdUnitId,
-      factoryId: 'griot_native_ad',
-      request: const AdRequest(),
-      customOptions: {
-        'primary': colorScheme.primary.toARGB32(),
-        'onPrimary': colorScheme.onPrimary.toARGB32(),
-        'surface': colorScheme.surface.toARGB32(),
-        'onSurface': colorScheme.onSurface.toARGB32(),
-        'onSurfaceVariant': colorScheme.onSurfaceVariant.toARGB32(),
-      },
-      listener: NativeAdListener(
-        onAdLoaded: (ad) {
-          if (!mounted) {
-            ad.dispose();
-            return;
-          }
-          setState(() {
-            _loadedAds[index] = ad as NativeAd;
-            _loadingIndices.remove(index);
-          });
-          debugPrint(
-            'Carousel NativeAd[$index] loaded. Response: ${ad.responseInfo}',
-          );
-        },
-        onAdFailedToLoad: (ad, error) {
-          ad.dispose();
-          _loadingIndices.remove(index);
-          debugPrint('Carousel NativeAd at index $index failed: $error');
-        },
-        onAdImpression: (ad) {
-          debugPrint(
-            'Carousel NativeAd[$index] impression. Response: ${ad.responseInfo}',
-          );
-        },
-      ),
-    ).load();
   }
 
   @override
@@ -197,7 +112,6 @@ class _GriotAdCarouselState extends State<GriotAdCarousel> {
                   final item = items[index];
 
                   if (item.type == CarouselItemType.ad) {
-                    _loadAd(index);
                     return _buildAdSlide(index);
                   }
 
@@ -239,29 +153,10 @@ class _GriotAdCarouselState extends State<GriotAdCarousel> {
   }
 
   Widget _buildAdSlide(int index) {
-    final ad = _loadedAds[index];
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: colorScheme.outline.withValues(alpha: isDark ? 0.24 : 0.14),
-        ),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: ad != null
-              ? AdWidget(ad: ad)
-              : const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-        ),
-      ),
+    return GriotNativeAd(
+      key: ValueKey('levelplay-carousel-native-$index'),
+      compact: true,
+      height: widget.height - 48,
     );
   }
 

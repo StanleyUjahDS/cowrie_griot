@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
@@ -5,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import '../../providers/messaging_provider.dart';
 import '../../models/conversation_model.dart';
 import '../../models/chat_user.dart';
@@ -19,11 +22,14 @@ import '../../widgets/chatting/reaction_picker.dart';
 import '../../widgets/chatting/audio_player_widget.dart';
 import '../../widgets/chatting/video_player_widget.dart';
 import '../../widgets/chat_wallpaper.dart';
+import '../../widgets/chat_loading.dart';
 import '../../services/messaging_api_service.dart';
 import 'package:griot_cowrie/features/users/providers/user_provider.dart';
 import 'package:griot_cowrie/core/services/notification_service.dart';
+import 'package:griot_cowrie/core/services/push_notification_service.dart';
 import '../../../../core/ui/widgets/griot_loader.dart';
 import '../../../../core/ui/scaffolds/gradient_scaffold.dart';
+import '../../../auth/auth_controller.dart';
 
 import 'channel_details_screen.dart';
 
@@ -38,6 +44,7 @@ class ChannelFeedScreen extends StatefulWidget {
 
 class _ChannelFeedScreenState extends State<ChannelFeedScreen> {
   late Conversation _currentConversation;
+  MessagingProvider? _messagingProvider;
 
   @override
   void initState() {
@@ -45,6 +52,11 @@ class _ChannelFeedScreenState extends State<ChannelFeedScreen> {
     _currentConversation = widget.conversation;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(
+        PushNotificationService.instance.clearConversationNotifications(
+          _currentConversation.id,
+        ),
+      );
       final provider = context.read<MessagingProvider>();
       provider.joinConversation(_currentConversation.id);
       provider.loadChannelPosts(_currentConversation.id);
@@ -52,6 +64,12 @@ class _ChannelFeedScreenState extends State<ChannelFeedScreen> {
       // Fetch full details to get role and subscriber count
       _fetchDetails();
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _messagingProvider ??= context.read<MessagingProvider>();
   }
 
   Future<void> _fetchDetails() async {
@@ -69,9 +87,7 @@ class _ChannelFeedScreenState extends State<ChannelFeedScreen> {
 
   @override
   void dispose() {
-    context.read<MessagingProvider>().leaveConversation(
-      _currentConversation.id,
-    );
+    _messagingProvider?.leaveConversation(_currentConversation.id);
     super.dispose();
   }
 
@@ -92,6 +108,9 @@ class _ChannelFeedScreenState extends State<ChannelFeedScreen> {
             (c) => c.id == _currentConversation.id,
             orElse: () => _currentConversation,
           );
+          final hasProviderConversation = provider.conversations.any(
+            (c) => c.id == _currentConversation.id,
+          );
 
           // Merge fresh provider metadata so a channel avatar/name updated
           // elsewhere is reflected in the feed immediately.
@@ -99,9 +118,11 @@ class _ChannelFeedScreenState extends State<ChannelFeedScreen> {
             name: providerConv.name ?? _currentConversation.name,
             imageUrl: providerConv.imageUrl ?? _currentConversation.imageUrl,
             ownerId: providerConv.ownerId ?? _currentConversation.ownerId,
-            role: providerConv.role,
-            status: providerConv.status,
-            unreadCount: providerConv.unreadCount,
+            role: providerConv.role ?? _currentConversation.role,
+            status: providerConv.status ?? _currentConversation.status,
+            unreadCount: hasProviderConversation
+                ? providerConv.unreadCount
+                : _currentConversation.unreadCount,
             memberIds: providerConv.memberIds.isNotEmpty
                 ? providerConv.memberIds
                 : _currentConversation.memberIds,
@@ -249,11 +270,11 @@ class _ChannelFeedScreenState extends State<ChannelFeedScreen> {
     bool canPost,
     String conversationId,
   ) {
-    if (provider.isLoadingPosts(conversationId)) {
-      return const Center(child: GriotLoader());
+    final posts = provider.getChannelPosts(conversationId);
+    if (provider.isLoadingPosts(conversationId) && posts.isEmpty) {
+      return const ChannelPostsLoading();
     }
 
-    final posts = provider.getChannelPosts(conversationId);
     final content = posts.isEmpty
         ? Center(
             child: Column(
@@ -793,6 +814,10 @@ class _PostCardState extends State<_PostCard> {
     ColorScheme colors,
   ) {
     final url = post.mediaUrl!;
+    final accessToken = context.read<AuthController>().accessToken;
+    final mediaHeaders = accessToken == null || accessToken.isEmpty
+        ? null
+        : <String, String>{'Authorization': 'Bearer $accessToken'};
     if (post.isAudio) {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -831,16 +856,19 @@ class _PostCardState extends State<_PostCard> {
     }
     return ClipRRect(
       borderRadius: BorderRadius.circular(20),
-      child: Image.network(
-        url,
-        fit: BoxFit.cover,
+      child: CachedNetworkImage(
+        imageUrl: url,
+        httpHeaders: mediaHeaders,
+        fit: BoxFit.contain,
         width: double.infinity,
-        errorBuilder: (context, error, stackTrace) => Container(
+        placeholder: (context, _) => Container(
+          height: 200,
+          color: colors.surfaceContainerHighest.withValues(alpha: 0.3),
+          child: const Center(child: GriotLoader(size: 24)),
+        ),
+        errorWidget: (context, _, error) => Container(
           height: 150,
-          decoration: BoxDecoration(
-            color: colors.surfaceContainerHighest.withValues(alpha: 0.3),
-            borderRadius: BorderRadius.circular(20),
-          ),
+          color: colors.surfaceContainerHighest.withValues(alpha: 0.3),
           child: const Center(
             child: Icon(Icons.broken_image_outlined, size: 32),
           ),

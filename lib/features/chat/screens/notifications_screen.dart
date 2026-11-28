@@ -30,6 +30,80 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   final ScrollController _scrollController = ScrollController();
   final Set<String> _expandedTipIds = <String>{};
 
+  String? _activityId(
+    Map<String, dynamic> item,
+    List<String> keys, {
+    Map<String, dynamic>? metadata,
+  }) {
+    for (final key in keys) {
+      final value = item[key] ?? metadata?[key];
+      final text = value?.toString().trim();
+      if (text != null && text.isNotEmpty && text != 'null') return text;
+    }
+    return null;
+  }
+
+  VoidCallback? _activityDestination(
+    BuildContext context,
+    Map<String, dynamic> item,
+  ) {
+    final type = item['type']?.toString().toLowerCase() ?? '';
+    final metadata = item['metadata'] is Map
+        ? Map<String, dynamic>.from(item['metadata'] as Map)
+        : null;
+    final actorId = _activityId(item, const [
+      'actorUserId',
+      'actor_user_id',
+      'counterpartyUserId',
+      'counterparty_user_id',
+    ], metadata: metadata);
+    if (type == 'camp_profile_follow' && actorId != null) {
+      return () => context.push('/camp/profile/$actorId');
+    }
+    if (type.startsWith('campfire_') || type == 'campfire') {
+      final campfireId = _activityId(item, const [
+        'campfireId',
+        'campfire_id',
+        'spaceId',
+        'space_id',
+        'roomId',
+        'room_id',
+      ], metadata: metadata);
+      if (campfireId != null) {
+        return () => context.push(
+          '/calls/$campfireId',
+          extra: {
+            'type': 'space',
+            'mode': item['mode']?.toString() ?? 'voice',
+            'roomId': item['roomId']?.toString() ?? 'griot-space-$campfireId',
+          },
+        );
+      }
+    }
+    if (type.startsWith('tale_') || type == 'comment' || type == 'reply') {
+      final taleId = _activityId(item, const [
+        'taleId',
+        'tale_id',
+        'targetTaleId',
+        'target_tale_id',
+        'targetId',
+        'target_id',
+        'entityId',
+        'entity_id',
+        'postId',
+        'post_id',
+      ], metadata: metadata);
+      if (taleId != null) return () => context.push('/tale/$taleId');
+    }
+    if (actorId != null &&
+        (type.contains('follow') ||
+            type.contains('mention') ||
+            type.contains('reaction'))) {
+      return () => context.push('/camp/profile/$actorId');
+    }
+    return null;
+  }
+
   String _formatRawTokenAmount(dynamic rawAmount, dynamic rawDecimals) {
     final raw = rawAmount?.toString().trim() ?? '';
     final decimals = int.tryParse(rawDecimals?.toString() ?? '') ?? 0;
@@ -202,11 +276,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       final metadata = event['metadata'] is Map
           ? Map<String, dynamic>.from(event['metadata'] as Map)
           : const <String, dynamic>{};
-      final taleId = (metadata['taleId'] ??
-              metadata['tale_id'] ??
-              event['taleId'] ??
-              event['tale_id'])
-          ?.toString();
+      final taleId =
+          (metadata['taleId'] ??
+                  metadata['tale_id'] ??
+                  event['taleId'] ??
+                  event['tale_id'])
+              ?.toString();
       // Reactions on one Tale are more useful as one compact activity row;
       // comments, retells and follows remain individual conversation items.
       final isReaction = type == 'tale_upvote' || type == 'tale_downvote';
@@ -227,7 +302,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       } else {
         final count = (existing['_activityCount'] as int? ?? 1) + 1;
         final actors = (existing['_activityActors'] as List<String>? ?? [])
-          ..add((event['displayName'] ?? event['username'] ?? 'Someone').toString());
+          ..add(
+            (event['displayName'] ?? event['username'] ?? 'Someone').toString(),
+          );
         existing['_activityCount'] = count;
         existing['_activityActors'] = actors;
         final current = existing['timestamp'];
@@ -286,14 +363,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         ? const <MessageRequest>[]
         : provider.requestNotifications;
     final genericItems = widget.campOnly
-        ? _groupCampActivity(provider.notificationEvents
-              .where((event) {
-                final type = event['type']?.toString().toLowerCase() ?? '';
-                return type.startsWith('campfire_') ||
-                    type.startsWith('tale_') ||
-                    type.startsWith('camp_');
-              })
-              .toList(growable: false))
+        ? _groupCampActivity(
+            provider.notificationEvents
+                .where((event) {
+                  final type = event['type']?.toString().toLowerCase() ?? '';
+                  return type.startsWith('campfire_') ||
+                      type.startsWith('tale_') ||
+                      type.startsWith('camp_');
+                })
+                .toList(growable: false),
+          )
         : provider.notificationEvents;
 
     final List<dynamic> allItems = [...requestItems, ...genericItems];
@@ -436,11 +515,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               // Generic Activity
               title = rawItem['title'];
               subtitle = rawItem['message'];
+              // Camp activity rows carry the target and actor identifiers
+              // returned by the API. Open that target instead of dropping the
+              // user on a generic notification screen.
+              onTap = _activityDestination(context, rawItem);
               final activityCount = rawItem['_activityCount'] as int? ?? 1;
               if (activityCount > 1) {
-                final actors = (rawItem['_activityActors'] as List<String>? ?? [])
-                    .take(2)
-                    .join(' and ');
+                final actors =
+                    (rawItem['_activityActors'] as List<String>? ?? [])
+                        .take(2)
+                        .join(' and ');
                 final extra = activityCount > 2
                     ? ' and ${activityCount - 2} others'
                     : '';
@@ -618,6 +702,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       child: Material(
         color: colors.surface,
         borderRadius: BorderRadius.circular(24),
+        elevation: isNew ? 5 : 3,
+        shadowColor: (isNew ? color : colors.primary).withValues(
+          alpha: Theme.of(context).brightness == Brightness.dark ? 0.34 : 0.18,
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onToggleDetails ?? onTap,

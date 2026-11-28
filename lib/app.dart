@@ -423,6 +423,35 @@ class _GriotCowrieAppState extends State<GriotCowrieApp> {
     }
     final route = data['route']?.toString().trim() ?? '';
     final type = data['type']?.toString() ?? '';
+    final notificationMessageId = (data['messageId'] ?? data['message_id'])
+        ?.toString()
+        .trim();
+
+    // Follow pushes from older backend releases used `/camp-profile/:id`,
+    // which is not an app route. Open the follower's public Camp Profile
+    // (the actor), while retaining compatibility with the newer
+    // `campProfileUserId` field and the legacy route payload.
+    if (type == 'camp_profile_follow') {
+      final legacyRouteId = route
+          .split('/')
+          .where((part) => part.isNotEmpty)
+          .lastOrNull;
+      final actorId = (data['actorUserId'] ?? data['actor_user_id'])
+          ?.toString()
+          .trim();
+      final profileId = actorId?.isNotEmpty == true
+          ? actorId
+          : ((data['campProfileUserId'] ?? data['camp_profile_user_id'])
+                    ?.toString()
+                    .trim() ??
+                legacyRouteId);
+      if (profileId != null && profileId.isNotEmpty) {
+        _pushNotificationRoute('/camp/profile/$profileId');
+      } else {
+        _pushNotificationRoute('/campfires');
+      }
+      return;
+    }
 
     // A speaker request belongs to the active Campfire room, not the public
     // discovery feed. Open the room and its dedicated participants/controls
@@ -430,7 +459,7 @@ class _GriotCowrieAppState extends State<GriotCowrieApp> {
     if (type == 'campfire_speaker_request') {
       final spaceId = (data['spaceId'] ?? data['space_id'])?.toString().trim();
       if (spaceId == null || spaceId.isEmpty) {
-        AppRouter.router.go('/campfires');
+        _pushNotificationRoute('/campfires');
         return;
       }
       AppRouter.router.push(
@@ -449,22 +478,38 @@ class _GriotCowrieAppState extends State<GriotCowrieApp> {
     // Keep the user on the Campfires list so they must press Start manually;
     // opening the call route would violate the scheduled-start rule.
     if (type == 'campfire_scheduled_ready') {
-      AppRouter.router.go('/campfires');
+      _pushNotificationRoute('/campfires');
       return;
     }
 
-    // Campfire activity belongs to the Campfires shell. Use `go` instead of
-    // pushing another copy of the stateful shell (which can leave a broken
-    // nested navigator when the notification is tapped from a call screen or
-    // while the app is restoring its route stack).
-    if (type == 'campfire_started' ||
-        type == 'campfire_joined' ||
-        type == 'campfire_ended' ||
-        route == '/campfires') {
-      final currentPath = _safeCurrentRoutePath();
-      if (!currentPath.startsWith('/calls/')) {
-        AppRouter.router.go('/campfires');
+    // Live Campfire activity notifications should open the exact room, not
+    // leave the user to search the Campfires feed again. Ended rooms and
+    // legacy list-only payloads still return to the Campfires shell.
+    if (type == 'campfire_started' || type == 'campfire_joined') {
+      final spaceId =
+          (data['spaceId'] ??
+                  data['space_id'] ??
+                  data['campfireId'] ??
+                  data['campfire_id'])
+              ?.toString()
+              .trim();
+      if (spaceId != null && spaceId.isNotEmpty) {
+        AppRouter.router.push(
+          '/calls/$spaceId',
+          extra: {
+            'type': 'space',
+            'mode': data['mode']?.toString() ?? 'voice',
+            'roomId': data['roomId']?.toString() ?? 'griot-space-$spaceId',
+            'title': data['title']?.toString(),
+          },
+        );
+      } else {
+        _pushNotificationRoute('/campfires');
       }
+      return;
+    }
+    if (type == 'campfire_ended' || route == '/campfires') {
+      _pushNotificationRoute('/campfires');
       return;
     }
 
@@ -496,7 +541,7 @@ class _GriotCowrieAppState extends State<GriotCowrieApp> {
     // payloads may still carry the removed /chat/calls route; never navigate
     // to that dead path or leave the user on an empty route.
     if (type == 'call_log' || route == '/chat/calls') {
-      AppRouter.router.go('/notifications');
+      _pushNotificationRoute('/notifications');
       return;
     }
 
@@ -509,7 +554,7 @@ class _GriotCowrieAppState extends State<GriotCowrieApp> {
         type == 'mining_settlement' ||
         route == '/mining' ||
         route == '/miner') {
-      AppRouter.router.go('/miner');
+      _pushNotificationRoute('/miner');
       return;
     }
 
@@ -575,6 +620,23 @@ class _GriotCowrieAppState extends State<GriotCowrieApp> {
           conversationId: notificationConversationId,
           conversationType:
               notificationConversationType ?? cachedConversationType,
+          messageId: notificationMessageId,
+        ),
+      );
+      return;
+    }
+
+    // Direct-message pushes use the same canonical conversation route. Keep
+    // the message id so the destination can load, highlight, and scroll to
+    // the exact message that generated the notification.
+    if (type == 'chat_message' &&
+        notificationConversationId != null &&
+        notificationConversationId.isNotEmpty) {
+      unawaited(
+        _openConversationNotification(
+          conversationId: notificationConversationId,
+          conversationType: notificationConversationType,
+          messageId: notificationMessageId,
         ),
       );
       return;
@@ -609,9 +671,20 @@ class _GriotCowrieAppState extends State<GriotCowrieApp> {
     }
   }
 
+  /// Notification taps should retain a usable Back destination. `go()`
+  /// replaces the shell stack, which made a notification-opened profile,
+  /// Campfire or Miner page appear to have no Back button.
+  void _pushNotificationRoute(String location, {Object? extra}) {
+    final current = AppRouter.router.routeInformationProvider.value.uri;
+    final target = Uri.tryParse(location);
+    if (target != null && current.toString() == target.toString()) return;
+    AppRouter.router.push(location, extra: extra);
+  }
+
   Future<void> _openConversationNotification({
     required String conversationId,
     String? conversationType,
+    String? messageId,
   }) async {
     final context = AppRouter.router.routerDelegate.navigatorKey.currentContext;
     final messaging = context?.read<MessagingProvider>();
@@ -640,12 +713,30 @@ class _GriotCowrieAppState extends State<GriotCowrieApp> {
     }
 
     if (!mounted || !_routerHasMatch()) return;
-    AppRouter.router.push('/conversation/$conversationId', extra: conversation);
+    final extra = <String, dynamic>{
+      ...?conversation == null ? null : {'conversation': conversation},
+      if (messageId != null && messageId.isNotEmpty) 'messageId': messageId,
+    };
+    AppRouter.router.push(
+      '/conversation/$conversationId',
+      extra: extra.isEmpty ? conversation : extra,
+    );
   }
 
   void _showForegroundPush(RemoteMessage message) {
-    final context = AppRouter.router.routerDelegate.navigatorKey.currentContext;
-    if (context == null) return;
+    final navigatorKey = AppRouter.router.routerDelegate.navigatorKey;
+    // During shell-route transitions currentContext can briefly be null even
+    // though the navigator overlay is already mounted. Using the overlay
+    // context prevents foreground pushes from being silently dropped during
+    // startup/navigation (especially on iOS, where system foreground alerts
+    // are intentionally disabled in favour of Griot's branded banner).
+    final context =
+        navigatorKey.currentContext ??
+        navigatorKey.currentState?.overlay?.context;
+    if (context == null) {
+      debugPrint('Push: foreground message skipped; navigator not mounted');
+      return;
+    }
 
     final data = message.data;
     final type = data['type']?.toString() ?? '';

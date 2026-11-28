@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../../core/ui/scaffolds/gradient_scaffold.dart';
 import '../../../core/services/notification_service.dart';
+import '../../../core/network/api_exception.dart';
 import '../services/messaging_api_service.dart';
 import '../../iap/providers/iap_provider.dart';
 import '../../iap/widgets/plus_required_dialog.dart';
@@ -77,9 +78,9 @@ class _CreateCampfireScreenState extends State<CreateCampfireScreen> {
   }
 
   Future<void> _create() async {
-    // Keep the creation screen itself protected as well as its entry buttons.
-    // This covers deep links and restored routes; the backend remains the
-    // final authority and enforces the same Plus requirement.
+    // Keep every creation path protected, including direct routes, restored
+    // routes, and public Campfire entry points. Joining/browsing remains free;
+    // hosting or scheduling a Campfire requires Griot Plus.
     if (!context.read<IapProvider>().status.isPlus) {
       final openPlus = await showPlusRequiredDialog(context);
       if (openPlus && mounted) context.push('/settings/griot-plus');
@@ -110,6 +111,11 @@ class _CreateCampfireScreenState extends State<CreateCampfireScreen> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _creating = false);
+      if (error is ApiException && error.statusCode == 403) {
+        final openPlus = await showPlusRequiredDialog(context);
+        if (openPlus && mounted) context.push('/settings/griot-plus');
+        return;
+      }
       NotificationService.showError(
         context,
         'Could not create Campfire: $error',

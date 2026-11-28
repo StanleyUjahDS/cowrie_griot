@@ -11,6 +11,7 @@ import '../../../../core/ui/scaffolds/gradient_scaffold.dart';
 import '../../../../core/ui/widgets/griot_loader.dart';
 import '../../../../core/ui/widgets/griot_avatar.dart';
 import '../../../../core/services/notification_service.dart';
+import '../../../../core/services/push_notification_service.dart';
 import '../models/chat_message.dart';
 import '../models/chat_user.dart';
 import '../models/conversation_model.dart';
@@ -31,6 +32,7 @@ import '../widgets/chatting/tip_sheet.dart';
 import '../widgets/chatting/voice_recording_sheet.dart';
 import '../widgets/conversation_campfire_button.dart';
 import '../widgets/conversation_call_button.dart';
+import '../widgets/conversation_notification_settings_sheet.dart';
 import '../widgets/friend_selector_sheet.dart';
 import '../widgets/chat_wallpaper.dart';
 
@@ -88,6 +90,13 @@ class _MessageSearchEmptyState extends StatelessWidget {
 
 class _GroupChatScreenState extends State<GroupChatScreen> {
   final TextEditingController controller = TextEditingController();
+
+  bool _isSameCalendarDay(DateTime first, DateTime second) {
+    final a = first.toLocal();
+    final b = second.toLocal();
+    return a.year == b.year && a.month == b.month && a.day == b.day;
+  }
+
   final ScrollController scrollController = ScrollController();
   final Map<String, GlobalKey> _messageKeys = <String, GlobalKey>{};
 
@@ -120,23 +129,21 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) context.read<MessagingProvider>().markNotificationsSeen();
     });
-    if (widget.initialMessageId != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _jumpToMessage(widget.initialMessageId!);
-      });
-    }
     controller.addListener(_onComposerChanged);
     scrollController.addListener(_onScrollChanged);
     _conversation = widget.initialConversation;
     _initialUnreadCount = widget.initialConversation?.unreadCount ?? 0;
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       final provider = Provider.of<MessagingProvider>(context, listen: false);
       _callStatusSubscription = provider.callStatusStream.listen(
         _onGroupCallStatus,
       );
-      _initConversation();
+      await _initConversation();
+      if (mounted && widget.initialMessageId != null) {
+        await _jumpToMessage(widget.initialMessageId!);
+      }
       _loadGroupMembers();
       _loadActiveGroupCall();
       _activeCallRefreshTimer = Timer.periodic(
@@ -247,6 +254,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   Future<void> _initConversation() async {
+    unawaited(
+      PushNotificationService.instance.clearConversationNotifications(
+        widget.conversationId,
+      ),
+    );
     final provider = Provider.of<MessagingProvider>(context, listen: false);
     provider.joinConversation(widget.conversationId);
     await provider.loadMessagesIfStale(widget.conversationId);
@@ -335,7 +347,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       cursor.clamp(0, controller.text.length),
     );
     final match = RegExp(
-      r'(?:^|\s)@([A-Za-z0-9_]{0,30})$',
+      r'(?:^|[\s([{])@([A-Za-z0-9_.-]{0,30})$',
     ).firstMatch(beforeCursor);
     if (match == null) {
       _mentionQuery = '';
@@ -468,12 +480,18 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   void _scrollToBottom() {
     Future.delayed(const Duration(milliseconds: 100), () {
-      if (!scrollController.hasClients) return;
-      scrollController.animateTo(
-        scrollController.position.minScrollExtent,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-      );
+      if (!mounted || !scrollController.hasClients) return;
+      try {
+        unawaited(
+          scrollController.animateTo(
+            scrollController.position.minScrollExtent,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      } catch (_) {
+        // The route may be removed between the delayed callback and attach.
+      }
     });
   }
 
@@ -782,6 +800,17 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 },
               ),
               _buildOptionTile(
+                icon: Icons.notifications_off_outlined,
+                label: 'Message notifications',
+                onTap: () {
+                  Navigator.pop(context);
+                  showConversationNotificationSettingsSheet(
+                    this.context,
+                    conversationId: conversation.id,
+                  );
+                },
+              ),
+              _buildOptionTile(
                 icon: Icons.people_rounded,
                 label: 'View Members',
                 onTap: () {
@@ -937,7 +966,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           // admins do not lose the pin action while the list is stale.
           final seedConversation = _conversation ?? providerConversation;
           if (seedConversation == null) {
-            return const GradientScaffold(child: Center(child: GriotLoader()));
+            return const GradientScaffold(child: ConversationMessagesLoading());
           }
           // Conversation-list rows can be stale when the group avatar was
           // just updated. Prefer the provider's refreshed image/name while
@@ -1201,10 +1230,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                                     prevMessage.senderId != message.senderId;
                                 final startsNewDay =
                                     messageIndex == messages.length - 1 ||
-                                    message.createdAt.day !=
-                                        messages[messageIndex + 1]
-                                            .createdAt
-                                            .day;
+                                    !_isSameCalendarDay(
+                                      message.createdAt,
+                                      messages[messageIndex + 1].createdAt,
+                                    );
 
                                 // A server/optimistic reconciliation can
                                 // briefly expose the same or an empty id twice.

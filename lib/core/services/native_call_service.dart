@@ -281,6 +281,11 @@ class NativeCallService {
         }
         _acceptedCallIds.add(callKitParams.id);
         _acceptedAt[callKitParams.id] = DateTime.now();
+        // Once the user accepts, CallScreen/ActiveCallController owns the
+        // live media session. The native ringing surface may emit a delayed
+        // ACTION_CALL_ENDED while it transitions to connected; do not let
+        // that UI callback terminate the authoritative server call.
+        _presentedCallIds.remove(callKitParams.id);
         final data = _callData(callKitParams);
         await FlutterCallkitIncoming.setCallConnected(callKitParams.id);
         await _onAccepted?.call(data);

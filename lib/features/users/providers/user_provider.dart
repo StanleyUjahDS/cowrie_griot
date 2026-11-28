@@ -52,10 +52,15 @@ class UserProvider extends ChangeNotifier {
   // LOAD LOCAL USER
   // ============================================================
 
-  Future<void> loadLocalUser() async {
+  Future<void> loadLocalUser({String? expectedWalletAddress}) async {
     final cached = await _userLocalStorageService.loadUser();
 
-    if (cached != null) {
+    final expected = expectedWalletAddress?.trim().toLowerCase();
+    final cachedWallet = cached?.walletAddress.trim().toLowerCase();
+    final matchesWallet =
+        expected == null || expected.isEmpty || cachedWallet == expected;
+
+    if (cached != null && matchesWallet) {
       _user = cached;
       notifyListeners();
     }
@@ -325,7 +330,8 @@ class UserProvider extends ChangeNotifier {
     try {
       _errorMessage = null;
       // Step 1-4: Orchestrated by mediaApiService (presign -> PUT -> complete)
-      final Map<String, dynamic> uploadResult = await _mediaApiService.uploadMedia(filePath);
+      final Map<String, dynamic> uploadResult = await _mediaApiService
+          .uploadMedia(filePath);
       final String avatarUrl = uploadResult['mediaUrl']?.toString() ?? '';
 
       // Step 5-6: Mandatory update to PostgreSQL via PATCH /api/users/me

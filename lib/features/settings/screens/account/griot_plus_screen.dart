@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/services/notification_service.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -12,7 +13,7 @@ import '../../../iap/models/plus_status_model.dart';
 import '../../../../core/ui/widgets/griot_plus_badge.dart';
 import '../../../../core/ui/widgets/griot_pioneer_badge.dart';
 import '../../../users/providers/user_provider.dart';
-import 'plus_crypto_payment_screen.dart';
+import '../../../golds/services/golds_api_service.dart';
 
 class GriotPlusScreen extends StatefulWidget {
   const GriotPlusScreen({super.key});
@@ -23,13 +24,67 @@ class GriotPlusScreen extends StatefulWidget {
 
 class _GriotPlusScreenState extends State<GriotPlusScreen>
     with WidgetsBindingObserver {
+  int _goldBalance = 0;
+  bool _goldBalanceLoading = true;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<IapProvider>().refresh();
+      _loadGoldBalance();
     });
+  }
+
+  Future<void> _loadGoldBalance() async {
+    try {
+      final balance = await context.read<GoldsApiService>().getBalance();
+      if (mounted) setState(() => _goldBalance = balance);
+    } catch (_) {
+      // The store subscription flow remains available if Golds are offline.
+    } finally {
+      if (mounted) setState(() => _goldBalanceLoading = false);
+    }
+  }
+
+  Future<void> _buyPlusWithGolds(String productId, int cost) async {
+    final goldsApi = context.read<GoldsApiService>();
+    final iap = context.read<IapProvider>();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Pay with Griot Golds?'),
+        content: Text(
+          'Use ${NumberFormat.decimalPattern().format(cost)} Golds to activate ${productId.contains('yearly') ? 'Griot Plus for one year' : 'Griot Plus for one month'}?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Use Golds'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    try {
+      await goldsApi.purchasePlus(productId: productId);
+      await iap.refresh();
+      await _loadGoldBalance();
+      if (mounted) {
+        NotificationService.showSuccess(
+          context,
+          'Griot Plus activated with Golds.',
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        NotificationService.showError(context, 'Could not use Golds: $error');
+      }
+    }
   }
 
   @override
@@ -109,6 +164,10 @@ class _GriotPlusScreenState extends State<GriotPlusScreen>
       physics: const BouncingScrollPhysics(),
       child: Column(
         children: [
+          if (iapProvider.error != null && !iapProvider.status.isPlus) ...[
+            _buildInfoCard('PURCHASE VERIFICATION', iapProvider.error!),
+            const SizedBox(height: 16),
+          ],
           _buildHeroCard(context, iapProvider.status),
           const SizedBox(height: 32),
 
@@ -416,15 +475,16 @@ class _GriotPlusScreenState extends State<GriotPlusScreen>
   }
 
   Widget _buildSubscriptionOptions(IapProvider iap) {
+    final goldOption = _buildGoldsPaymentOption();
     if (!iap.isStoreAvailable) {
       return Column(
         children: [
           _buildInfoCard(
             'STORE UNAVAILABLE',
-            'We could not connect to the app store. You can still pay with USDT or USDC on the Griot Network.',
+            'We could not connect to the app store. Please try again later.',
           ),
-          const SizedBox(height: 16),
-          _buildCryptoPaymentButton(),
+          const SizedBox(height: 18),
+          goldOption,
         ],
       );
     }
@@ -436,8 +496,8 @@ class _GriotPlusScreenState extends State<GriotPlusScreen>
             'LOADING PLANS',
             'Fetching latest subscription plans from the store...',
           ),
-          const SizedBox(height: 16),
-          _buildCryptoPaymentButton(),
+          const SizedBox(height: 18),
+          goldOption,
         ],
       );
     }
@@ -445,28 +505,93 @@ class _GriotPlusScreenState extends State<GriotPlusScreen>
     return Column(
       children: [
         ...iap.products.map((product) => _buildProductTile(iap, product)),
-        const SizedBox(height: 8),
-        _buildCryptoPaymentButton(),
         const SizedBox(height: 16),
         TextButton(
-          onPressed: () => iap.restorePurchases(),
-          child: const Text('Restore Purchases'),
+          onPressed: iap.isLoading ? null : () => _restorePurchases(iap),
+          child: const Text('Restore / Reactivate Plus'),
         ),
+        const SizedBox(height: 20),
+        goldOption,
       ],
     );
   }
 
-  Widget _buildCryptoPaymentButton() => SizedBox(
-    width: double.infinity,
-    height: 54,
-    child: OutlinedButton.icon(
-      onPressed: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const PlusCryptoPaymentScreen()),
+  Widget _buildGoldsPaymentOption() {
+    final colors = Theme.of(context).colorScheme;
+    final number = NumberFormat.decimalPattern();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: colors.tertiaryContainer.withValues(alpha: .30),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: colors.tertiary.withValues(alpha: .55)),
       ),
-      icon: const Icon(Icons.currency_exchange_rounded),
-      label: const Text('PAY WITH USDT OR USDC'),
-    ),
-  );
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Image.asset(
+                'assets/coins_logo/griot_gold_nugget_3d.png',
+                width: 34,
+                height: 34,
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Pay with Griot Golds',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+                ),
+              ),
+              Text(
+                _goldBalanceLoading ? '…' : number.format(_goldBalance),
+                style: TextStyle(
+                  color: colors.tertiary,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Use your Golds balance for a one-time Plus period. No App Store or Play Store charge is made.',
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12.5),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _goldBalance >= 550
+                      ? () => _buyPlusWithGolds('griot_plus_monthly', 550)
+                      : null,
+                  child: Text('Monthly · ${number.format(550)}'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _goldBalance >= 6000
+                      ? () => _buyPlusWithGolds('griot_plus_yearly', 6000)
+                      : null,
+                  child: Text('Annual · ${number.format(6000)}'),
+                ),
+              ),
+            ],
+          ),
+          if (!_goldBalanceLoading && _goldBalance < 550)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'You need at least 550 Golds. Buy Golds from the Griot Golds page.',
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 11),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _buildProductTile(IapProvider iap, ProductDetails product) {
     final colors = Theme.of(context).colorScheme;
@@ -568,11 +693,28 @@ class _GriotPlusScreenState extends State<GriotPlusScreen>
         ),
         const SizedBox(height: 12),
         TextButton(
-          onPressed: () => iap.restorePurchases(),
-          child: const Text('Restore Purchases'),
+          onPressed: iap.isLoading ? null : () => _restorePurchases(iap),
+          child: const Text('Restore / Reactivate Plus'),
         ),
       ],
     );
+  }
+
+  Future<void> _restorePurchases(IapProvider iap) async {
+    await iap.restorePurchases();
+    if (!mounted) return;
+    if (iap.status.isPlus) {
+      NotificationService.showSuccess(
+        context,
+        'Your Griot Plus membership is active again.',
+      );
+    } else {
+      NotificationService.showError(
+        context,
+        iap.error ??
+            'No active Griot Plus purchase was found for this Apple ID.',
+      );
+    }
   }
 
   Widget _buildInfoCard(String title, String message) {

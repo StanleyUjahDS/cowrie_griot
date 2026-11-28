@@ -85,7 +85,18 @@ class UserModel {
                 json['avatar_url'] ??
                 json['profileUrl'] ??
                 json['profile_url'] ??
-                json['other_avatar_url'])
+                json['profileImageUrl'] ??
+                json['profile_image_url'] ??
+                json['other_avatar_url'] ??
+                json['otherAvatarUrl'] ??
+                json['author_avatar_url'] ??
+                json['authorAvatarUrl'] ??
+                json['senderAvatarUrl'] ??
+                json['sender_avatar_url'] ??
+                json['senderProfileImageUrl'] ??
+                json['sender_profile_image_url'] ??
+                json['receiverAvatarUrl'] ??
+                json['receiver_avatar_url'])
             ?.toString();
     final parsedAvatarUrl = rawAvatarUrl?.trim();
     final parsedAvatarUri = parsedAvatarUrl == null

@@ -27,6 +27,7 @@ import '../../users/services/user_api_service.dart';
 import '../../golds/services/golds_api_service.dart';
 import '../services/messaging_api_service.dart';
 import '../models/chat_user.dart';
+import '../models/tale_categories.dart';
 import '../widgets/camp_tip_sheet.dart';
 import '../widgets/camp_card_shimmer.dart';
 import '../widgets/camp_tale_components.dart';
@@ -109,13 +110,11 @@ class _CampProfileScreenState extends State<CampProfileScreen>
     });
     _profileScrollController.addListener(_onProfileScroll);
     if (widget.isPublic &&
-        widget.profileUser == null &&
-        widget.profileIdentifier != null) {
+        (widget.profileUser != null || widget.profileIdentifier != null)) {
+      // A profile can arrive from a cached search/result card with a partial
+      // UserModel. Always refresh the public identity so reputation and Plus
+      // entitlements are present in the Camp header as well.
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadPublicUser());
-    } else if (widget.isPublic && widget.profileUser != null) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _loadCampProfile(userId: widget.profileUser!.id),
-      );
     } else if (!widget.isPublic) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadCampProfile());
       WidgetsBinding.instance.addPostFrameCallback(
@@ -168,6 +167,100 @@ class _CampProfileScreenState extends State<CampProfileScreen>
       }
     } catch (_) {
       // A corrupt draft should not affect the Camp Profile.
+    }
+  }
+
+  Future<void> _editCampInterests() async {
+    if (widget.isPublic) return;
+    final userApi = context.read<UserApiService>();
+    Set<String> selected;
+    try {
+      selected = (await userApi.getCampInterests())
+          .map(TaleCategories.canonical)
+          .whereType<String>()
+          .toSet();
+    } catch (error) {
+      if (mounted) {
+        NotificationService.showError(
+          context,
+          'Could not load Camp interests: $error',
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Personalise your Camp',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Choose the topics you care about. These choices shape For You and follow suggestions.',
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: TaleCategories.publishable
+                      .map(
+                        (category) => FilterChip(
+                          label: Text(category),
+                          selected: selected.contains(category),
+                          onSelected: (value) {
+                            if (!value && selected.length == 1) return;
+                            if (value && selected.length >= 8) return;
+                            setSheetState(() {
+                              if (value) {
+                                selected.add(category);
+                              } else {
+                                selected.remove(category);
+                              }
+                            });
+                          },
+                        ),
+                      )
+                      .toList(growable: false),
+                ),
+                const SizedBox(height: 18),
+                FilledButton(
+                  onPressed: selected.isEmpty
+                      ? null
+                      : () => Navigator.of(sheetContext).pop(true),
+                  child: Text('Save ${selected.length} interests'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (saved != true || !mounted) return;
+    try {
+      await userApi.updateCampInterests(selected.toList()..sort());
+      if (mounted) {
+        NotificationService.showInfo(context, 'Camp interests updated.');
+      }
+    } catch (error) {
+      if (mounted) {
+        NotificationService.showError(
+          context,
+          'Could not save Camp interests: $error',
+        );
+      }
     }
   }
 
@@ -272,15 +365,18 @@ class _CampProfileScreenState extends State<CampProfileScreen>
 
   Future<void> _loadPublicUser() async {
     if (!mounted || _loadingPublicUser) return;
+    final profileId = widget.profileIdentifier ?? widget.profileUser?.id;
+    if (profileId == null || profileId.trim().isEmpty) return;
     setState(() => _loadingPublicUser = true);
     try {
       final user = await UserApiService(
         apiClient: context.read<ApiClient>(),
-      ).getUserById(widget.profileIdentifier!);
+      ).getUserById(profileId);
       if (mounted) setState(() => _loadedPublicUser = user);
       await _loadCampProfile(userId: user.id);
     } catch (_) {
       // Keep the profile shell usable if the public identity request fails.
+      await _loadCampProfile(userId: profileId);
     } finally {
       if (mounted) setState(() => _loadingPublicUser = false);
     }
@@ -632,8 +728,8 @@ class _CampProfileScreenState extends State<CampProfileScreen>
       _profileChromeAnimation.value,
     );
     final user =
-        widget.profileUser ??
         _loadedPublicUser ??
+        widget.profileUser ??
         (widget.isPublic ? null : context.watch<UserProvider>().user);
     final name = user?.effectiveName ?? 'Your name';
     final username = user?.formattedUsername ?? '@username';
@@ -680,6 +776,9 @@ class _CampProfileScreenState extends State<CampProfileScreen>
                     case 'settings':
                       context.push('/settings/camp-profile');
                       break;
+                    case 'interests':
+                      unawaited(_editCampInterests());
+                      break;
                     case 'profile':
                       if (user != null) {
                         context.push('/user/profile', extra: user);
@@ -712,6 +811,15 @@ class _CampProfileScreenState extends State<CampProfileScreen>
                         contentPadding: EdgeInsets.zero,
                         leading: Icon(Icons.tune_rounded),
                         title: Text('Camp profile settings'),
+                      ),
+                    ),
+                  if (!widget.isPublic)
+                    const PopupMenuItem(
+                      value: 'interests',
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.interests_outlined),
+                        title: Text('Personalise Camp interests'),
                       ),
                     ),
                   if (user != null)
@@ -852,9 +960,26 @@ class _CampProfileScreenState extends State<CampProfileScreen>
     String username,
   ) {
     final colors = Theme.of(context).colorScheme;
-    final reputation = user?.reputation;
+    // Camp Profile returns the public identity projection in snake_case,
+    // while the user endpoint uses UserModel. Use both so a profile opened
+    // from a cached card still shows the same badges as its Tales.
+    final reputation = user?.reputation ?? _campProfileReputation;
+    final isPlus =
+        user?.isPlus == true || _campProfileFlag('is_plus', 'isPlus');
+    final isPioneer =
+        user?.isPioneer == true || _campProfileFlag('is_pioneer', 'isPioneer');
     final bio = user?.bio?.trim();
-    final bannerUrl = _taleMediaUrl(_campProfile?['banner_url']);
+    final bannerUrl = _taleMediaUrl(
+      _campProfile?['banner_url'] ?? _campProfile?['bannerUrl'],
+    );
+    final avatarUrl =
+        user?.avatarUrl ??
+        _taleMediaUrl(
+          _campProfile?['avatar_url'] ?? _campProfile?['avatarUrl'],
+        );
+    final bannerHeight = MediaQuery.sizeOf(context).width >= 600
+        ? 190.0
+        : 164.0;
 
     return GriotBrandedContainer(
       padding: EdgeInsets.zero,
@@ -865,7 +990,7 @@ class _CampProfileScreenState extends State<CampProfileScreen>
           children: [
             InkWell(
               child: Container(
-                height: 112,
+                height: bannerHeight,
                 width: double.infinity,
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
@@ -880,6 +1005,7 @@ class _CampProfileScreenState extends State<CampProfileScreen>
                       ? DecorationImage(
                           image: NetworkImage(bannerUrl!),
                           fit: BoxFit.cover,
+                          alignment: Alignment.center,
                           colorFilter: ColorFilter.mode(
                             Colors.black.withValues(alpha: .18),
                             BlendMode.darken,
@@ -901,10 +1027,7 @@ class _CampProfileScreenState extends State<CampProfileScreen>
                         color: colors.surface,
                         border: Border.all(color: colors.surface, width: 5),
                       ),
-                      child: GriotAvatar(
-                        avatarUrl: user?.avatarUrl,
-                        radius: 36,
-                      ),
+                      child: GriotAvatar(avatarUrl: avatarUrl, radius: 36),
                     ),
                   ),
                   Transform.translate(
@@ -925,11 +1048,11 @@ class _CampProfileScreenState extends State<CampProfileScreen>
                                 ),
                               ),
                             ),
-                            if (user?.isPlus == true) ...[
+                            if (isPlus) ...[
                               const SizedBox(width: 6),
                               const GriotPlusBadge(isPlus: true, compact: true),
                             ],
-                            if (user?.isPioneer == true) ...[
+                            if (isPioneer) ...[
                               const SizedBox(width: 4),
                               const GriotPioneerBadge(compact: true),
                             ],
@@ -1897,9 +2020,9 @@ class _CampProfileScreenState extends State<CampProfileScreen>
                   onAuthorTap: threadOriginalAuthorId == null
                       ? null
                       : () => _openAuthorCampProfile(threadOriginalAuthorId),
-                  onSourceTap: threadId == null
+                  onSourceTap: taleId == null
                       ? null
-                      : () => context.push('/tale/$threadId'),
+                      : () => context.push('/tale/$taleId'),
                   mediaBuilder: (context, urls) =>
                       _campTaleMediaGallery(context, urls),
                 ),
@@ -1932,24 +2055,7 @@ class _CampProfileScreenState extends State<CampProfileScreen>
                 color: colors.outlineVariant.withValues(alpha: .35),
               ),
               const SizedBox(height: 8),
-              Row(
-                children: [
-                  Icon(
-                    Icons.visibility_outlined,
-                    size: 15,
-                    color: colors.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    '${formatTaleViewCount(viewCount)} ${viewCount == 1 ? 'view' : 'views'}',
-                    style: TextStyle(
-                      color: colors.onSurfaceVariant,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
+              CampTaleViewCount(count: viewCount),
               const SizedBox(height: 4),
               Row(
                 children: [
@@ -2987,6 +3093,32 @@ class _CampProfileScreenState extends State<CampProfileScreen>
         color: Colors.white,
         size: 16,
       ),
+    );
+  }
+
+  bool _campProfileFlag(String snakeKey, String camelKey) {
+    final value = _campProfile?[snakeKey] ?? _campProfile?[camelKey];
+    return value == true ||
+        value == 1 ||
+        value?.toString().toLowerCase() == 'true';
+  }
+
+  UserReputationBadge? get _campProfileReputation {
+    final tier =
+        (_campProfile?['reputation_tier'] ??
+                _campProfile?['reputationTier'] ??
+                _campProfile?['reputation']?['tierName'])
+            ?.toString()
+            .trim();
+    if (tier == null || tier.isEmpty) return null;
+    return UserReputationBadge(
+      tierName: tier,
+      badgeColor:
+          (_campProfile?['reputation_badge_color'] ??
+                  _campProfile?['reputationBadgeColor'] ??
+                  _campProfile?['reputation']?['badgeColor'])
+              ?.toString() ??
+          '#64748B',
     );
   }
 

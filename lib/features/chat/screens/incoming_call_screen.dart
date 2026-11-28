@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/network/api_client.dart';
+import '../../../core/services/native_call_service.dart';
 import '../../../core/ui/scaffolds/gradient_scaffold.dart';
 import '../../../core/ui/widgets/griot_branded_container.dart';
 import '../services/realtime_call_service.dart';
@@ -37,6 +38,11 @@ class IncomingCallScreen extends StatelessWidget {
   }
 
   Future<void> _decline(BuildContext context) async {
+    // The user may be responding from Griot's in-app fallback while CallKit
+    // or Android's full-screen call notification is still visible. Dismiss
+    // that native surface first so it cannot emit a second terminal callback.
+    await NativeCallService.instance.end(callId);
+    if (!context.mounted) return;
     try {
       await RealtimeCallService(
         context.read<ApiClient>(),
@@ -49,6 +55,23 @@ class IncomingCallScreen extends StatelessWidget {
         context.go(conversationType == 'space' ? '/campfires' : '/chat');
       }
     }
+  }
+
+  Future<void> _accept(BuildContext context) async {
+    // Accepting in-app must consume the same native ringing state as
+    // accepting from the system call UI. CallScreen will perform the actual
+    // media join and authoritative active transition.
+    await NativeCallService.instance.end(callId);
+    if (!context.mounted) return;
+    context.pushReplacement(
+      '/calls/$conversationId',
+      extra: {
+        'type': conversationType,
+        'mode': mode,
+        'roomId': roomId,
+        'callId': callId,
+      },
+    );
   }
 
   @override
@@ -122,16 +145,12 @@ class IncomingCallScreen extends StatelessWidget {
                     ),
                     const SizedBox(width: 16),
                     FilledButton.icon(
-                      onPressed: () => context.pushReplacement(
-                        '/calls/$conversationId',
-                        extra: {
-                          'type': conversationType,
-                          'mode': mode,
-                          'roomId': roomId,
-                          'callId': callId,
-                        },
+                      onPressed: () => _accept(context),
+                      icon: Icon(
+                        mode == 'video'
+                            ? Icons.videocam_rounded
+                            : Icons.call_rounded,
                       ),
-                      icon: const Icon(Icons.call_rounded),
                       label: const Text('Accept'),
                     ),
                   ],

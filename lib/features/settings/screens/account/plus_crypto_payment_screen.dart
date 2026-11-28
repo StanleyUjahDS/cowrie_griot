@@ -103,11 +103,12 @@ class _PlusCryptoPaymentScreenState extends State<PlusCryptoPaymentScreen> {
       if (!mounted) return;
       setState(() => _invoice = data);
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         NotificationService.showError(
           context,
           error.toString().replaceFirst('Exception: ', ''),
         );
+      }
     } finally {
       if (mounted) setState(() => _creating = false);
     }
@@ -134,11 +135,12 @@ class _PlusCryptoPaymentScreenState extends State<PlusCryptoPaymentScreen> {
       );
       Navigator.of(context).pop(true);
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         NotificationService.showError(
           context,
           error.toString().replaceFirst('Exception: ', ''),
         );
+      }
     }
   }
 
@@ -163,15 +165,16 @@ class _PlusCryptoPaymentScreenState extends State<PlusCryptoPaymentScreen> {
       }
     }
     if (token == null || address == null) {
-      if (mounted)
+      if (mounted) {
         NotificationService.showInfo(
           context,
           'Open Wallet and add this token on the $network network first.',
         );
+      }
       return;
     }
     if (!mounted) return;
-    await Navigator.of(context).push(
+    final result = await Navigator.of(context).push<String>(
       MaterialPageRoute(
         builder: (_) => SendScreen(
           initialToken: token,
@@ -181,6 +184,9 @@ class _PlusCryptoPaymentScreenState extends State<PlusCryptoPaymentScreen> {
         ),
       ),
     );
+    if (!mounted || result == null || result.trim().isEmpty) return;
+    _hashController.text = result.trim();
+    await _verifyPayment();
   }
 
   @override
@@ -259,14 +265,15 @@ class _PlusCryptoPaymentScreenState extends State<PlusCryptoPaymentScreen> {
         .map((row) => row['token'].toString())
         .toSet()
         .toList();
-    if (!networks.contains(_network))
+    if (!networks.contains(_network)) {
       _network = networks.isEmpty ? null : networks.first;
+    }
     if (!tokens.contains(_token)) _token = tokens.isEmpty ? null : tokens.first;
     return Row(
       children: [
         Expanded(
           child: DropdownButtonFormField<String>(
-            value: _network,
+            initialValue: _network,
             decoration: const InputDecoration(
               labelText: 'Network',
               border: OutlineInputBorder(),
@@ -289,7 +296,7 @@ class _PlusCryptoPaymentScreenState extends State<PlusCryptoPaymentScreen> {
         const SizedBox(width: 12),
         Expanded(
           child: DropdownButtonFormField<String>(
-            value: _token,
+            initialValue: _token,
             decoration: const InputDecoration(
               labelText: 'Token',
               border: OutlineInputBorder(),

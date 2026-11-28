@@ -12,6 +12,7 @@ class MessageInput extends StatelessWidget {
   final VoidCallback onSend;
   final VoidCallback onAttachment;
   final VoidCallback onCamera;
+  final VoidCallback? onSticker;
   final VoidCallback onMicTap;
   final bool hasText;
   final bool isEditing;
@@ -25,6 +26,7 @@ class MessageInput extends StatelessWidget {
     required this.onSend,
     required this.onAttachment,
     required this.onCamera,
+    this.onSticker,
     required this.onMicTap,
     required this.hasText,
     this.isEditing = false,
@@ -189,6 +191,23 @@ class MessageInput extends StatelessWidget {
                                       onPressed: onCamera,
                                     ),
                             ),
+                            if (onSticker != null)
+                              AnimatedSize(
+                                duration: const Duration(milliseconds: 220),
+                                curve: Curves.easeOutCubic,
+                                child: hasText
+                                    ? const SizedBox.shrink()
+                                    : IconButton(
+                                        tooltip: 'Stickers',
+                                        icon: Icon(
+                                          Icons.sticky_note_2_outlined,
+                                          color: colorScheme.onSurfaceVariant
+                                              .withValues(alpha: 0.5),
+                                          size: 22,
+                                        ),
+                                        onPressed: onSticker,
+                                      ),
+                              ),
                           ],
                         ),
                       ),

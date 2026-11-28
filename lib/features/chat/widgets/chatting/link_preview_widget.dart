@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:any_link_preview/any_link_preview.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
 import '../../../../core/services/deep_link_service.dart';
 
 class LinkPreviewWidget extends StatelessWidget {
@@ -39,6 +40,20 @@ class LinkPreviewWidget extends StatelessWidget {
         uri.host.toLowerCase() == 'www.griot.network';
     if (isGriotLink) {
       return _buildGriotPreview(context, uri, colorScheme);
+    }
+
+    // Direct media URLs are common in shared Tales (MP4/HLS/WebM). Render
+    // these inline so the reader can play them without leaving Griot. Pages
+    // such as YouTube/TikTok still use their normal rich preview and open in
+    // the provider app/browser, because their web URLs are not playable media
+    // streams.
+    if (_isDirectVideo(uri)) {
+      return _InlineVideoPreview(
+        key: ValueKey('inline-video:$normalizedUrl'),
+        uri: uri,
+        isMe: isMe,
+        fallback: _buildFallback(context, normalizedUrl, colorScheme),
+      );
     }
 
     return Container(
@@ -87,6 +102,16 @@ class LinkPreviewWidget extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  bool _isDirectVideo(Uri uri) {
+    final path = uri.path.toLowerCase();
+    return path.endsWith('.mp4') ||
+        path.endsWith('.m4v') ||
+        path.endsWith('.mov') ||
+        path.endsWith('.webm') ||
+        path.endsWith('.m3u8') ||
+        path.endsWith('.mpd');
   }
 
   String _normalizeUrl(String value) {
@@ -289,6 +314,126 @@ class LinkPreviewWidget extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _InlineVideoPreview extends StatefulWidget {
+  const _InlineVideoPreview({
+    super.key,
+    required this.uri,
+    required this.isMe,
+    required this.fallback,
+  });
+
+  final Uri uri;
+  final bool isMe;
+  final Widget fallback;
+
+  @override
+  State<_InlineVideoPreview> createState() => _InlineVideoPreviewState();
+}
+
+class _InlineVideoPreviewState extends State<_InlineVideoPreview> {
+  late final VideoPlayerController _controller;
+  late final Future<void> _initialization;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = VideoPlayerController.networkUrl(widget.uri);
+    _initialization = _controller.initialize();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return FutureBuilder<void>(
+      future: _initialization,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return widget.fallback;
+        if (snapshot.connectionState != ConnectionState.done) {
+          return Container(
+            height: 180,
+            margin: const EdgeInsets.only(top: 8),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerHighest.withValues(alpha: .5),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: const Center(child: CircularProgressIndicator()),
+          );
+        }
+        final ratio = _controller.value.aspectRatio > 0
+            ? _controller.value.aspectRatio
+            : 16 / 9;
+        return Container(
+          margin: const EdgeInsets.only(top: 8),
+          decoration: BoxDecoration(
+            color: Colors.black,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: AspectRatio(
+            aspectRatio: ratio,
+            child: Stack(
+              alignment: Alignment.bottomCenter,
+              children: [
+                VideoPlayer(_controller),
+                Material(
+                  color: Colors.black.withValues(alpha: .35),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        color: Colors.white,
+                        tooltip: _controller.value.isPlaying ? 'Pause' : 'Play',
+                        icon: Icon(
+                          _controller.value.isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            _controller.value.isPlaying
+                                ? _controller.pause()
+                                : _controller.play();
+                          });
+                        },
+                      ),
+                      Expanded(
+                        child: VideoProgressIndicator(
+                          _controller,
+                          allowScrubbing: true,
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          colors: const VideoProgressColors(
+                            playedColor: Colors.white,
+                            bufferedColor: Colors.white54,
+                            backgroundColor: Colors.white24,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        color: Colors.white,
+                        tooltip: 'Open video',
+                        icon: const Icon(Icons.open_in_new_rounded),
+                        onPressed: () => launchUrl(
+                          widget.uri,
+                          mode: LaunchMode.externalApplication,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

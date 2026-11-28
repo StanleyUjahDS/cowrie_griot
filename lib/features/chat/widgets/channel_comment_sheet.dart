@@ -5,9 +5,9 @@ import '../providers/messaging_provider.dart';
 import '../models/chat_user.dart';
 import '../models/conversation_model.dart';
 import '../../users/providers/user_provider.dart';
-import '../../../core/ui/widgets/griot_loader.dart';
 import '../../../core/services/notification_service.dart';
 import 'chatting/tip_sheet.dart';
+import 'chat_loading.dart';
 
 String _channelCommentId(Map<String, dynamic> comment) {
   return (comment['id'] ??
@@ -133,7 +133,7 @@ class _CommentSheetState extends State<CommentSheet> {
             child: Consumer<MessagingProvider>(
               builder: (context, provider, child) {
                 if (provider.isLoadingComments(widget.postId)) {
-                  return const Center(child: GriotLoader());
+                  return const ChannelCommentsLoading();
                 }
 
                 final comments = provider.getPostComments(widget.postId);

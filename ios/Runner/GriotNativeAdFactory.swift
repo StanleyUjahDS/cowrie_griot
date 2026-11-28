@@ -18,6 +18,7 @@ class GriotNativeAdFactory: NSObject, FLTNativeAdFactory {
         // Get dynamic colors from Flutter theme
         var primaryColor = UIColor.systemBlue
         var onPrimaryColor = UIColor.white
+        var surfaceColor = UIColor.systemBackground
         var onSurfaceColor = UIColor.label
         var onSurfaceVariantColor = UIColor.secondaryLabel
         let compact = (customOptions?["compact"] as? NSNumber)?.boolValue ?? false
@@ -29,6 +30,9 @@ class GriotNativeAdFactory: NSObject, FLTNativeAdFactory {
             if let onPrimaryNum = options["onPrimary"] as? NSNumber {
                 onPrimaryColor = uiColorFromArgb(onPrimaryNum.int64Value)
             }
+            if let surfaceNum = options["surface"] as? NSNumber {
+                surfaceColor = uiColorFromArgb(surfaceNum.int64Value)
+            }
             if let onSurfaceNum = options["onSurface"] as? NSNumber {
                 onSurfaceColor = uiColorFromArgb(onSurfaceNum.int64Value)
             }
@@ -36,6 +40,8 @@ class GriotNativeAdFactory: NSObject, FLTNativeAdFactory {
                 onSurfaceVariantColor = uiColorFromArgb(onSurfaceVariantNum.int64Value)
             }
         }
+
+        adView.backgroundColor = surfaceColor
 
         // Define common padding
         let padding: CGFloat = 12
@@ -165,8 +171,11 @@ class GriotNativeAdFactory: NSObject, FLTNativeAdFactory {
         (adView.bodyView as? UILabel)?.text = nativeAd.body
         adView.bodyView?.isHidden = compact || nativeAd.body == nil
 
-        (adView.callToActionView as? UIButton)?.setTitle(nativeAd.callToAction, for: .normal)
-        adView.callToActionView?.isHidden = nativeAd.callToAction == nil
+        let ctaText = nativeAd.callToAction?.trimmingCharacters(in: .whitespacesAndNewlines)
+        (adView.callToActionView as? UIButton)?.setTitle(ctaText, for: .normal)
+        // CTA is optional for mediated creatives. Hide only when the asset is
+        // genuinely absent; never fabricate button copy.
+        adView.callToActionView?.isHidden = ctaText?.isEmpty != false
 
         (adView.iconView as? UIImageView)?.image = nativeAd.icon?.image
         adView.iconView?.isHidden = nativeAd.icon == nil

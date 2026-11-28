@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../models/conversation_model.dart';
 import 'conversation_actions_sheet.dart';
+import '../../../core/ui/widgets/griot_avatar.dart';
 
 class ChannelListItem extends StatelessWidget {
   final Conversation conversation;
@@ -97,39 +98,18 @@ class ChannelListItem extends StatelessWidget {
                       alpha: 0.5,
                     ),
                   ),
-                  child: ClipOval(
-                    child: hasImage
-                        ? Image.network(
-                            imageUrl,
-                            fit: BoxFit.cover,
-                            frameBuilder:
-                                (
-                                  context,
-                                  child,
-                                  frame,
-                                  wasSynchronouslyLoaded,
-                                ) {
-                                  if (wasSynchronouslyLoaded || frame != null) {
-                                    return child;
-                                  }
-                                  return Icon(
-                                    Icons.sensors_rounded,
-                                    color: colorScheme.primary,
-                                    size: 30,
-                                  );
-                                },
-                            errorBuilder: (context, error, stackTrace) => Icon(
-                              Icons.sensors_rounded,
-                              color: colorScheme.primary,
-                              size: 30,
-                            ),
-                          )
-                        : Icon(
-                            Icons.sensors_rounded,
-                            color: colorScheme.primary,
-                            size: 30,
-                          ),
-                  ),
+                  child: hasImage
+                      ? GriotAvatar(
+                          avatarUrl: imageUrl,
+                          radius: 28,
+                          backgroundColor: Colors.transparent,
+                          iconColor: colorScheme.primary,
+                        )
+                      : Icon(
+                          Icons.sensors_rounded,
+                          color: colorScheme.primary,
+                          size: 30,
+                        ),
                 ),
                 const SizedBox(width: 12),
 

@@ -13,6 +13,8 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.graphics.drawable.IconCompat
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
@@ -101,6 +103,24 @@ class GriotFirebaseMessagingService : FirebaseMessagingService() {
         }
         val title = data["title"]?.takeIf { it.isNotBlank() } ?: "Griot"
         val body = data["body"]?.takeIf { it.isNotBlank() } ?: "You have a new update."
+        val conversationType = data["conversationType"]
+            ?: data["conversation_type"]
+            ?: ""
+        val isSharedConversation =
+            data["isSharedConversation"] == "true" ||
+                data["is_shared_conversation"] == "true" ||
+                conversationType.lowercase() in setOf("group", "group_chat", "channel", "broadcast")
+        // A direct chat can carry a contact/conversation label, but that
+        // label is not a group heading. Only shared conversations get the
+        // group title + sender subtitle layout.
+        val conversationName = data["conversationName"]
+            ?.takeIf { it.isNotBlank() && isSharedConversation }
+        val senderName = data["senderName"]
+            ?: data["sender_name"]
+            ?: data["senderDisplayName"]
+            ?: data["sender_display_name"]
+            ?: data["actorName"]
+            ?: title
         val contentIntent = Intent(applicationContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             data.forEach { (key, value) -> putExtra(key, value) }
@@ -134,11 +154,23 @@ class GriotFirebaseMessagingService : FirebaseMessagingService() {
         val notificationId = (data["messageId"] ?: data["id"] ?: "$title:$body").hashCode()
         Thread {
             val avatar = avatarUrl?.let(::downloadAvatar)
+            val croppedAvatar = avatar?.let(::circleCrop)
+            val personBuilder = Person.Builder()
+                .setName(senderName)
+                .setKey(data["senderId"] ?: senderName)
+                .setImportant(true)
+            if (croppedAvatar != null) personBuilder.setIcon(IconCompat.createWithBitmap(croppedAvatar))
+            val messageStyle = NotificationCompat.MessagingStyle(
+                Person.Builder().setName("You").setKey("griot-current-user").build()
+            ).addMessage(body, System.currentTimeMillis(), personBuilder.build())
+            if (conversationName != null) messageStyle.setConversationTitle(conversationName)
+            val shortcutId = data["conversationId"]?.takeIf { it.isNotBlank() }?.let { "griot-chat-$it" }
+                ?: "griot-chat-$notificationId"
             val builder = NotificationCompat.Builder(applicationContext, channelId)
                 .setSmallIcon(com.griotcowrie.griot_cowrie.R.drawable.ic_stat_griot)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setContentTitle(conversationName ?: senderName)
+                .setContentText(if (conversationName != null) "$senderName: $body" else body)
+                .setStyle(messageStyle)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -147,9 +179,10 @@ class GriotFirebaseMessagingService : FirebaseMessagingService() {
             if (avatar != null) {
                 val cropped = circleCrop(avatar)
                 builder.setLargeIcon(cropped)
-                // Use Android's conversation presentation when a sender
-                // portrait is available. The small icon remains Griot's
-                // identity while the large/person icon represents the actor.
+                // The MessagingStyle user is the device owner. The incoming
+                // sender must be attached to addMessage; using the sender as
+                // the style user makes Android treat the notification like an
+                // outgoing app message and fall back to the Griot icon.
                 val senderName = data["senderName"]
                     ?: data["sender_name"]
                     ?: data["senderDisplayName"]
@@ -158,14 +191,35 @@ class GriotFirebaseMessagingService : FirebaseMessagingService() {
                     ?: title
                 val person = Person.Builder()
                     .setName(senderName)
+                    .setKey(data["senderId"] ?: senderName)
+                    .setImportant(true)
                     .setIcon(IconCompat.createWithBitmap(cropped))
                     .build()
-                builder.setStyle(
-                    NotificationCompat.MessagingStyle(person)
-                        .addMessage(body, System.currentTimeMillis(), person),
-                )
+                val currentUser = Person.Builder()
+                    .setName("You")
+                    .setKey("griot-current-user")
+                    .build()
+                val messageStyle = NotificationCompat.MessagingStyle(currentUser)
+                    .addMessage(body, System.currentTimeMillis(), person)
+                if (conversationName != null) {
+                    messageStyle.setConversationTitle(conversationName)
+                }
+                val shortcutId = "griot-chat-${data["conversationId"] ?: notificationId}"
+                val shortcut = ShortcutInfoCompat.Builder(applicationContext, shortcutId)
+                    .setShortLabel(conversationName ?: senderName)
+                    .setLongLived(true)
+                    .setPerson(person)
+                    .setIntent(contentIntent)
+                    .build()
+                ShortcutManagerCompat.pushDynamicShortcut(applicationContext, shortcut)
+                builder.setShortcutId(shortcutId)
+                builder.setStyle(messageStyle)
             }
-            notificationManager.notify(notificationId, builder.build())
+            if (croppedAvatar != null) builder.setLargeIcon(croppedAvatar)
+            builder.setShortcutId(shortcutId)
+            data["conversationId"]?.takeIf { it.isNotBlank() }?.let { builder.setGroup("griot-chat-$it") }
+            val notificationTag = data["conversationId"]?.takeIf { it.isNotBlank() }
+            notificationManager.notify(notificationTag, notificationId, builder.build())
         }.start()
     }
 

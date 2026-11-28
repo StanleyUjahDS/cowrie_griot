@@ -18,6 +18,8 @@
   <string>XPC!</string>
   <key>NSExtension</key>
   <dict>
+    <key>RPBroadcastProcessMode</key>
+    <string>RPBroadcastProcessModeSampleBuffer</string>
     <key>NSExtensionPointIdentifier</key>
     <string>com.apple.broadcast-services-upload</string>
     <key>NSExtensionPrincipalClass</key>

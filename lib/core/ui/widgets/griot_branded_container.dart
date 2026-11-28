@@ -8,6 +8,9 @@ class GriotBrandedContainer extends StatelessWidget {
   final double borderRadius;
   final double blurSigma;
   final bool showBorder;
+  final bool showShadow;
+  final Gradient? borderGradient;
+  final Color? backgroundColor;
   final double? width;
   final double? height;
 
@@ -16,9 +19,14 @@ class GriotBrandedContainer extends StatelessWidget {
     required this.child,
     this.padding = const EdgeInsets.all(20),
     this.margin,
-    this.borderRadius = 24,
+    // Match the app CardTheme so branded surfaces and standard cards share
+    // the same edge curve unless a component deliberately opts out.
+    this.borderRadius = 18,
     this.blurSigma = 15,
     this.showBorder = true,
+    this.showShadow = true,
+    this.borderGradient,
+    this.backgroundColor,
     this.width,
     this.height,
   });
@@ -34,16 +42,23 @@ class GriotBrandedContainer extends StatelessWidget {
       margin: margin,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(borderRadius),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.10 : 0.03),
-            blurRadius: 15,
-            offset: const Offset(0, 8),
-          ),
-        ],
+        gradient: borderGradient,
+        boxShadow: showShadow
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.32 : 0.16),
+                  blurRadius: 14,
+                  spreadRadius: 0.5,
+                  offset: const Offset(0, 4),
+                ),
+              ]
+            : const [],
       ),
+      padding: borderGradient == null ? null : const EdgeInsets.all(1.5),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(borderRadius),
+        borderRadius: BorderRadius.circular(
+          borderGradient == null ? borderRadius : borderRadius - 1.5,
+        ),
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
           child: Container(
@@ -51,18 +66,19 @@ class GriotBrandedContainer extends StatelessWidget {
             width: width,
             height: height,
             decoration: BoxDecoration(
-              color: colorScheme.surface.withValues(alpha: isDark ? 0.70 : 0.80),
-              borderRadius: BorderRadius.circular(borderRadius),
-              border: showBorder
-                  ? Border(
-                      top: BorderSide(
-                        color: colorScheme.primary.withValues(alpha: 0.6),
-                        width: 1.2,
-                      ),
-                      bottom: BorderSide(
-                        color: colorScheme.primary.withValues(alpha: 0.6),
-                        width: 1.2,
-                      ),
+              color:
+                  backgroundColor ??
+                  colorScheme.surface.withValues(alpha: isDark ? 0.70 : 0.80),
+              borderRadius: BorderRadius.circular(
+                borderGradient == null ? borderRadius : borderRadius - 1.5,
+              ),
+              border: showBorder && borderGradient == null
+                  // Rounded boxes require a uniform border color. A
+                  // per-side border here throws during layout and prevents
+                  // the card's contents from being painted.
+                  ? Border.all(
+                      color: colorScheme.outlineVariant.withValues(alpha: 0.52),
+                      width: 0.9,
                     )
                   : null,
             ),

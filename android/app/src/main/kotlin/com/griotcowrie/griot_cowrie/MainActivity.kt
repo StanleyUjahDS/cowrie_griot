@@ -39,6 +39,14 @@ class MainActivity : FlutterFragmentActivity() {
                 if (call.method == "clearDeliveredNotifications") {
                     clearDeliveredNotifications()
                     result.success(null)
+                } else if (call.method == "clearConversationNotifications") {
+                    val conversationId = call.argument<String>("conversationId")
+                    if (conversationId.isNullOrBlank()) {
+                        result.error("invalid_conversation", "conversationId is required", null)
+                    } else {
+                        clearConversationNotifications(conversationId)
+                        result.success(null)
+                    }
                 } else {
                     result.notImplemented()
                 }
@@ -108,6 +116,15 @@ class MainActivity : FlutterFragmentActivity() {
                 .forEach { manager.cancel(it.tag, it.id) }
         } else {
             manager.cancelAll()
+        }
+    }
+
+    private fun clearConversationNotifications(conversationId: String) {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            manager.activeNotifications
+                .filter { it.tag == conversationId }
+                .forEach { manager.cancel(it.tag, it.id) }
         }
     }
 

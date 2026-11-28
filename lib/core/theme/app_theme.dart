@@ -1,6 +1,7 @@
 // lib/core/theme/app_theme.dart
 
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 
 import 'app_colors.dart';
@@ -29,6 +30,23 @@ class AppTheme {
       useMaterial3: true,
       brightness: brightness,
       fontFamily: AppText.fontFamily,
+
+      // Use the platform-native horizontal route transition. On iOS this
+      // also enables the expected interactive edge-swipe back gesture instead
+      // of making screens appear to reload or jump between destinations.
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+          // Keep the same horizontal, screen-to-screen motion on every
+          // platform. Mixing Android's fade-up transition with Cupertino's
+          // slide makes a route feel as though it is rebuilding in stages.
+          TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.linux: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.windows: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: CupertinoPageTransitionsBuilder(),
+        },
+      ),
 
       // ============================================================
       // BACKGROUND

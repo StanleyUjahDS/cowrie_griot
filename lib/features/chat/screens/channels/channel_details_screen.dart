@@ -11,6 +11,7 @@ import '../../services/media_api_service.dart';
 import '../../widgets/chatting/tip_sheet.dart';
 import '../../widgets/conversation_campfire_button.dart';
 import '../../widgets/conversation_members_sheet.dart';
+import '../../widgets/conversation_notification_settings_sheet.dart';
 import '../../../users/providers/user_provider.dart';
 import '../../../../core/services/notification_service.dart';
 import '../../../../core/services/share_link_service.dart';
@@ -1123,8 +1124,21 @@ class _ChannelDetailsScreenState extends State<ChannelDetailsScreen> {
               : baseConversation.subscriberCount,
         );
 
-        final isOwner = conversation.role == 'owner';
-        final isAdmin = conversation.role == 'admin';
+        // The conversation-list row can still contain the subscriber role
+        // after an owner/admin change. The member response is authoritative
+        // for this screen, so use it first and keep the conversation fields as
+        // a fallback while the member request is loading.
+        final currentMember = _members.firstWhere(
+          (member) => member['user_id']?.toString() == currentUserId,
+          orElse: () => const <String, dynamic>{},
+        );
+        final memberRole = (currentMember['role'] ?? conversation.role)
+            ?.toString()
+            .trim()
+            .toLowerCase();
+        final isOwner =
+            memberRole == 'owner' || conversation.ownerId == currentUserId;
+        final isAdmin = memberRole == 'admin';
 
         return Scaffold(
           backgroundColor: theme.scaffoldBackgroundColor,
@@ -1502,6 +1516,16 @@ class _ChannelDetailsScreenState extends State<ChannelDetailsScreen> {
                         ),
 
                       const SizedBox(height: 48),
+
+                      ListTile(
+                        leading: const Icon(Icons.notifications_off_outlined),
+                        title: const Text('Message notifications'),
+                        subtitle: const Text('Mute this channel on your devices'),
+                        onTap: () => showConversationNotificationSettingsSheet(
+                          context,
+                          conversationId: widget.conversation.id,
+                        ),
+                      ),
 
                       if (!isOwner)
                         _buildDangerButton(
