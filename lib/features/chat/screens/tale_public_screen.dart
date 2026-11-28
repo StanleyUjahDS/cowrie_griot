@@ -734,6 +734,7 @@ class _TalePublicScreenState extends State<TalePublicScreen>
     final commentAuthorMap = comment['author'] is Map
         ? Map<String, dynamic>.from(comment['author'] as Map)
         : const <String, dynamic>{};
+    final accessToken = context.read<AuthController>().accessToken;
     final commentIsPlus =
         comment['isPlus'] == true ||
         comment['is_plus'] == true ||
@@ -779,6 +780,11 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                 borderRadius: BorderRadius.circular(14),
                 child: GriotFeedMedia(
                   url: _commentMediaUrlFor(comment)!,
+                  headers: accessToken == null || accessToken.isEmpty
+                      ? null
+                      : <String, String>{
+                          'Authorization': 'Bearer $accessToken',
+                        },
                   fit: BoxFit.contain,
                   backgroundColor: colors.surfaceContainerHighest,
                 ),
