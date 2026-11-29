@@ -1056,6 +1056,39 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
 
   List<_LocalTale> _rankTales(List<_LocalTale> input) {
     if (input.length < 2) return List<_LocalTale>.from(input);
+    // The API is the source of truth, but cached pages and older deployments
+    // can still return the same body/source more than once. Remove those
+    // duplicates before either chronological or For You ordering so refreshes
+    // cannot make the feed look spammed.
+    final fingerprints = <String>{};
+    final retellSources = <String>{};
+    final unique = <_LocalTale>[];
+    for (final tale in input) {
+      final fingerprint = tale.text
+          .toLowerCase()
+          .replaceAll(RegExp(r'https?://\S+'), ' ')
+          .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+          .trim()
+          .replaceAll(RegExp(r'\s+'), ' ');
+      final duplicateBody =
+          fingerprint.length >= 32 &&
+          fingerprints.contains(
+            fingerprint.substring(0, math.min(240, fingerprint.length)),
+          );
+      final source = tale.retellSourceId;
+      if (duplicateBody || (source != null && retellSources.contains(source))) {
+        continue;
+      }
+      if (fingerprint.length >= 32) {
+        fingerprints.add(
+          fingerprint.substring(0, math.min(240, fingerprint.length)),
+        );
+      }
+      if (source != null) retellSources.add(source);
+      unique.add(tale);
+    }
+    input = unique;
+    if (input.length < 2) return List<_LocalTale>.from(input);
     // Public and Following are chronological social feeds. Re-ranking these
     // pages locally by engagement made an older popular Tale stay above newly
     // published content even after the API returned the fresh page. Only For
