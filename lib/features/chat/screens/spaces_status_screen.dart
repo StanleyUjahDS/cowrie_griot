@@ -4265,16 +4265,10 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
     final elapsed = now.difference(local);
     if (elapsed.isNegative || elapsed.inMinutes < 1) return 'Just now';
     if (elapsed.inHours < 1) return '${elapsed.inMinutes}m ago';
-    if (elapsed.inDays < 1) {
-      return 'Today · ${DateFormat('h:mm a').format(local)}';
-    }
-    final today = DateTime(now.year, now.month, now.day);
-    final postedDay = DateTime(local.year, local.month, local.day);
-    if (today.difference(postedDay).inDays == 1) {
-      return 'Yesterday · ${DateFormat('h:mm a').format(local)}';
-    }
+    if (elapsed.inDays < 1) return '${elapsed.inHours}h ago';
+    if (elapsed.inDays < 7) return '${elapsed.inDays}d ago';
     final datePattern = now.year == local.year ? 'd MMM' : 'd MMM yyyy';
-    return '${DateFormat(datePattern).format(local)} · ${DateFormat('h:mm a').format(local)}';
+    return DateFormat(datePattern).format(local);
   }
 
   String _taleKey(_LocalTale tale) => tale.createdAt.toIso8601String();
