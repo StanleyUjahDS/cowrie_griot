@@ -934,12 +934,6 @@ class CampStatusRail extends StatelessWidget {
               _CampStatusRailTile(
                 label: own.isEmpty ? 'Your status' : 'Your update',
                 avatarUrl: ownAvatarUrl,
-                previewText: own.isEmpty ? null : own.last.text,
-                previewMediaUrl: own.isEmpty ? null : own.last.mediaUrl,
-                previewIsVideo: own.isEmpty
-                    ? false
-                    : own.last.contentType?.toLowerCase().startsWith('video') ==
-                          true,
                 isOwn: true,
                 statusCount: own.length,
                 hasUnviewed: false,
@@ -950,11 +944,6 @@ class CampStatusRail extends StatelessWidget {
                 (story) => _CampStatusRailTile(
                   label: story.displayName,
                   avatarUrl: story.avatarUrl,
-                  previewText: story.text,
-                  previewMediaUrl: story.mediaUrl,
-                  previewIsVideo:
-                      story.contentType?.toLowerCase().startsWith('video') ==
-                      true,
                   isOwn: false,
                   statusCount: statusCounts[story.userId] ?? 1,
                   hasUnviewed: !story.viewed,
@@ -975,9 +964,6 @@ class _CampStatusRailTile extends StatelessWidget {
   final bool isOwn;
   final int statusCount;
   final bool hasUnviewed;
-  final String? previewText;
-  final String? previewMediaUrl;
-  final bool previewIsVideo;
   final VoidCallback onTap;
   final VoidCallback? onAdd;
 
@@ -987,9 +973,6 @@ class _CampStatusRailTile extends StatelessWidget {
     required this.isOwn,
     this.statusCount = 1,
     required this.hasUnviewed,
-    this.previewText,
-    this.previewMediaUrl,
-    this.previewIsVideo = false,
     required this.onTap,
     this.onAdd,
   });
@@ -997,7 +980,6 @@ class _CampStatusRailTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final preview = previewText?.trim() ?? '';
     return SizedBox(
       width: 102,
       child: Padding(
@@ -1082,56 +1064,7 @@ class _CampStatusRailTile extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 6),
-              if (previewMediaUrl != null || preview.isNotEmpty)
-                Container(
-                  width: 92,
-                  height: 30,
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(8),
-                    color: colors.surfaceContainerHighest,
-                  ),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (previewMediaUrl != null)
-                        GriotFeedMedia(
-                          url: previewMediaUrl!,
-                          fit: BoxFit.cover,
-                          cacheWidth: 240,
-                          errorIcon: Icons.image_not_supported_outlined,
-                        ),
-                      if (previewMediaUrl != null)
-                        ColoredBox(color: Colors.black.withValues(alpha: .28)),
-                      if (previewIsVideo)
-                        const Center(
-                          child: Icon(
-                            Icons.play_circle_fill_rounded,
-                            size: 19,
-                            color: Colors.white,
-                          ),
-                        ),
-                      if (previewMediaUrl == null && preview.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              preview,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: colors.onSurface,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 8),
               Text(
                 label,
                 maxLines: 1,
