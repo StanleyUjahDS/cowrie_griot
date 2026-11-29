@@ -21,6 +21,13 @@ class StickerAsset {
     required this.createdAt,
   });
 
+  StickerAsset copyWith({String? path}) => StickerAsset(
+    id: id,
+    path: path ?? this.path,
+    isVideo: isVideo,
+    createdAt: createdAt,
+  );
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'path': path,
@@ -67,11 +74,20 @@ class StickerLibraryService {
     if (!index.existsSync()) return _cache = <StickerAsset>[];
     try {
       final raw = jsonDecode(await index.readAsString());
+      final directory = await _directory();
       final assets = <StickerAsset>[];
       if (raw is List) {
         for (final item in raw.whereType<Map>()) {
-          final asset = StickerAsset.fromJson(Map<String, dynamic>.from(item));
-          if (!File(asset.path).existsSync()) continue;
+          var asset = StickerAsset.fromJson(Map<String, dynamic>.from(item));
+          // Older versions persisted the absolute sandbox path. App updates
+          // can move that sandbox, so recover the asset by its filename and
+          // keep the index portable across upgrades and restores.
+          var file = File(asset.path);
+          if (!file.existsSync() && asset.path.trim().isNotEmpty) {
+            file = File(path.join(directory.path, path.basename(asset.path)));
+            if (file.existsSync()) asset = asset.copyWith(path: file.path);
+          }
+          if (!file.existsSync()) continue;
           // Do not re-encode every sticker when the tray opens. Re-encoding
           // PNG artwork as GIF loses colour depth and makes it look blurry.
           assets.add(asset);
@@ -192,8 +208,14 @@ class StickerLibraryService {
 
   Future<void> _saveIndex() async {
     final index = await _indexFile();
-    await index.writeAsString(
-      jsonEncode(_cache!.map((item) => item.toJson()).toList()),
-    );
+    // Store only a filename, never the app-container absolute path. This is
+    // what lets stickers survive an app update that receives a new sandbox.
+    final portable = _cache!
+        .map((item) => item.copyWith(path: path.basename(item.path)).toJson())
+        .toList();
+    final temporary = File('${index.path}.tmp');
+    await temporary.writeAsString(jsonEncode(portable), flush: true);
+    if (index.existsSync()) await index.delete();
+    await temporary.rename(index.path);
   }
 }
