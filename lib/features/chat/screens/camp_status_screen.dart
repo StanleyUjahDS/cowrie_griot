@@ -371,7 +371,7 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
                     .where((item) => item.userId == story.userId)
                     .toList(growable: false);
                 final initial = group.indexWhere((item) => item.id == story.id);
-                Navigator.of(context).push(
+                Navigator.of(context, rootNavigator: true).push(
                   MaterialPageRoute(
                     builder: (_) => StatusViewerScreen(
                       stories: group,
@@ -384,7 +384,7 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
               onOpenOwn: own.isEmpty
                   ? _chooseCreate
                   : () {
-                      Navigator.of(context).push(
+                      Navigator.of(context, rootNavigator: true).push(
                         MaterialPageRoute(
                           builder: (_) => StatusViewerScreen(
                             stories: own,
@@ -475,7 +475,7 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
                       final initial = group.indexWhere(
                         (item) => item.id == story.id,
                       );
-                      Navigator.of(context).push(
+                      Navigator.of(context, rootNavigator: true).push(
                         MaterialPageRoute(
                           builder: (_) => StatusViewerScreen(
                             stories: group,
@@ -488,7 +488,7 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
                     onOpenOwn: own.isEmpty
                         ? _chooseCreate
                         : () {
-                            Navigator.of(context).push(
+                            Navigator.of(context, rootNavigator: true).push(
                               MaterialPageRoute(
                                 builder: (_) => StatusViewerScreen(
                                   stories: own,
@@ -549,7 +549,7 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
                       final initial = group.indexWhere(
                         (item) => item.id == story.id,
                       );
-                      Navigator.of(context).push(
+                      Navigator.of(context, rootNavigator: true).push(
                         MaterialPageRoute(
                           builder: (_) => StatusViewerScreen(
                             stories: group,
@@ -685,7 +685,7 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
               .where((item) => item.userId == story.userId)
               .toList(growable: false);
           final initial = group.indexWhere((item) => item.id == story.id);
-          Navigator.of(context).push(
+          Navigator.of(context, rootNavigator: true).push(
             MaterialPageRoute(
               builder: (_) => StatusViewerScreen(
                 stories: group,

@@ -2981,12 +2981,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
             _openCampStatus(context, group, story: story);
           },
           onViewAll: () {
-            final first = stories.isNotEmpty ? stories.first : null;
-            _openCampStatus(
-              context,
-              first == null ? own : statuses,
-              story: first,
-            );
+            context.push('/camp/status');
           },
         );
       },
@@ -3005,7 +3000,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
     final initial = story == null
         ? stories.length - 1
         : stories.indexWhere((item) => item.id == story.id);
-    Navigator.of(context).push(
+    Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute(
         builder: (_) => StatusViewerScreen(
           stories: stories,
