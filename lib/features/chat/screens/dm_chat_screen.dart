@@ -117,6 +117,7 @@ class _DMChatScreenState extends State<DMChatScreen> {
   // while the viewport remains at the loading edge.
   bool _paginationEdgeArmed = true;
   Timer? _visibleDateHeaderTimer;
+  Timer? _scrollToBottomTimer;
   bool _loading = false;
   int _initialUnreadCount = 0;
   bool _newMessagesIndicatorArmed = false;
@@ -368,6 +369,7 @@ class _DMChatScreenState extends State<DMChatScreen> {
 
   @override
   void dispose() {
+    _scrollToBottomTimer?.cancel();
     _visibleDateHeaderTimer?.cancel();
     _typingTimer?.cancel();
     _draftSaveTimer?.cancel();
@@ -705,9 +707,11 @@ class _DMChatScreenState extends State<DMChatScreen> {
   }
 
   void _scrollToBottom() {
-    Future.delayed(const Duration(milliseconds: 100), () {
+    _scrollToBottomTimer?.cancel();
+    _scrollToBottomTimer = Timer(const Duration(milliseconds: 100), () {
       if (!mounted || !scrollController.hasClients) return;
       try {
+        if (scrollController.offset <= 2) return;
         unawaited(
           scrollController.animateTo(
             scrollController.position.minScrollExtent,

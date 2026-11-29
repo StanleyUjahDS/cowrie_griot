@@ -108,6 +108,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   ChatMessage? _editingMessage;
   Timer? _typingTimer;
   Timer? _highlightTimer;
+  Timer? _scrollToBottomTimer;
   String? _highlightedMessageId;
   bool _lastTypingState = false;
   bool _showScrollToBottom = false;
@@ -299,6 +300,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   @override
   void dispose() {
+    _scrollToBottomTimer?.cancel();
     _callStatusSubscription?.cancel();
     _visibleDateHeaderTimer?.cancel();
     _activeCallRefreshTimer?.cancel();
@@ -504,9 +506,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   void _scrollToBottom() {
-    Future.delayed(const Duration(milliseconds: 100), () {
+    _scrollToBottomTimer?.cancel();
+    _scrollToBottomTimer = Timer(const Duration(milliseconds: 100), () {
       if (!mounted || !scrollController.hasClients) return;
       try {
+        if (scrollController.offset <= 2) return;
         unawaited(
           scrollController.animateTo(
             scrollController.position.minScrollExtent,
