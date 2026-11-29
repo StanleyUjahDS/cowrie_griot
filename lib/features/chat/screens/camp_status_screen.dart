@@ -804,6 +804,7 @@ class CampStatusRail extends StatelessWidget {
   final VoidCallback onAdd;
   final VoidCallback onOpenOwn;
   final ValueChanged<Story> onOpen;
+  final VoidCallback? onViewAll;
 
   const CampStatusRail({
     super.key,
@@ -814,6 +815,7 @@ class CampStatusRail extends StatelessWidget {
     required this.onAdd,
     required this.onOpenOwn,
     required this.onOpen,
+    this.onViewAll,
   });
 
   @override
@@ -840,6 +842,15 @@ class CampStatusRail extends StatelessWidget {
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
+              ),
+            if (onViewAll != null && (own.isNotEmpty || stories.isNotEmpty))
+              TextButton(
+                onPressed: onViewAll,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                child: const Text('View all'),
               ),
             Text(
               '24 hours',

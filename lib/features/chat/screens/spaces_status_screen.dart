@@ -2945,6 +2945,14 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
                 .toList(growable: false);
             _openCampStatus(context, group, story: story);
           },
+          onViewAll: () {
+            final first = stories.isNotEmpty ? stories.first : null;
+            _openCampStatus(
+              context,
+              first == null ? own : statuses,
+              story: first,
+            );
+          },
         );
       },
     );
