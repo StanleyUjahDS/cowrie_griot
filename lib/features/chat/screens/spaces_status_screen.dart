@@ -5045,32 +5045,21 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
 
   Widget _spacesSection(BuildContext context, List<SpaceModel> visibleSpaces) {
     if (_loading && _spaces.isEmpty) {
-      return GriotBrandedContainer(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          children: [
-            const SizedBox(
-              width: 28,
-              height: 28,
-              child: CircularProgressIndicator(strokeWidth: 3),
-            ),
-            const SizedBox(height: 16),
-            Text(
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
+            child: Text(
               'Finding live Campfires…',
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              style: Theme.of(context)
+                  .textTheme
+                  .titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w800),
             ),
-            const SizedBox(height: 6),
-            Text(
-              'Checking ${_region == 'GLOBAL' ? 'the community' : _region} for active conversations.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
+          ),
+          const CampCardShimmer(tale: false, count: 2),
+        ],
       );
     }
     if (_error != null && _spaces.isEmpty) {
