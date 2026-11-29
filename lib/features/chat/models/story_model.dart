@@ -134,7 +134,7 @@ class Story {
     scope: scope,
   );
 
-  factory Story.fromJson(Map<String, dynamic> json) {
+  factory Story.fromJson(Map<String, dynamic> json, {String? fallbackScope}) {
     final author = json['author'] is Map
         ? Map<String, dynamic>.from(json['author'] as Map)
         : json['user'] is Map
@@ -179,15 +179,14 @@ class Story {
             author['avatarUrl']?.toString() ??
             author['avatar_url']?.toString(),
       ),
-      text: json['text']?.toString(),
+      text: (json['text'] ?? json['text_content'])?.toString(),
       mediaUrl: mediaUrl,
       contentType: contentType,
-      createdAt: DateTime.parse(
-        '${json['createdAt'] ?? json['created_at']}',
-      ).toLocal(),
-      expiresAt: DateTime.parse(
-        '${json['expiresAt'] ?? json['expires_at']}',
-      ).toLocal(),
+      createdAt:
+          _parseDate(json['createdAt'] ?? json['created_at']) ?? DateTime.now(),
+      expiresAt:
+          _parseDate(json['expiresAt'] ?? json['expires_at']) ??
+          DateTime.now().add(const Duration(hours: 24)),
       viewed: json['viewed'] == true,
       isOwn:
           json['isOwn'] == true ||
@@ -202,9 +201,16 @@ class Story {
             json['statusScope'] ??
             json['story_scope'] ??
             json['audience'] ??
+            fallbackScope ??
             'friends',
       ),
     );
+  }
+
+  static DateTime? _parseDate(dynamic value) {
+    if (value == null) return null;
+    final parsed = DateTime.tryParse(value.toString());
+    return parsed?.toLocal();
   }
 
   static String? _inferContentType(String? mediaUrl) {

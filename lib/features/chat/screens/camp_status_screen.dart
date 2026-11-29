@@ -357,13 +357,105 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
               ifAbsent: () => 1,
             );
           }
+          final children = <Widget>[
+            CampStatusRail(
+              own: own,
+              stories: railStories,
+              statusCounts: statusCounts,
+              ownAvatarUrl: own.isNotEmpty
+                  ? own.last.avatarUrl
+                  : context.read<UserProvider>().user?.avatarUrl,
+              onAdd: _chooseCreate,
+              onOpen: (story) {
+                final group = statuses
+                    .where((item) => item.userId == story.userId)
+                    .toList(growable: false);
+                final initial = group.indexWhere((item) => item.id == story.id);
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => StatusViewerScreen(
+                      stories: group,
+                      initialIndex: initial < 0 ? 0 : initial,
+                      provider: provider,
+                    ),
+                  ),
+                );
+              },
+              onOpenOwn: own.isEmpty
+                  ? _chooseCreate
+                  : () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => StatusViewerScreen(
+                            stories: own,
+                            initialIndex: own.length - 1,
+                            provider: provider,
+                          ),
+                        ),
+                      );
+                    },
+            ),
+          ];
+          if (statuses.isEmpty) {
+            children.add(
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 18, 12, 24),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.auto_awesome_outlined,
+                      size: 44,
+                      color: colors.primary,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'No Camp Status yet',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Share text, a photo, or a video. Camp Status disappears after 24 hours.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+            );
+          } else {
+            for (final story in statuses) {
+              final style = StoryStyle.forTheme(context, story.styleKey);
+              final mediaUrl = _absoluteMediaUrl(story.mediaUrl);
+              final hasImage =
+                  mediaUrl != null &&
+                  story.contentType?.toLowerCase().startsWith('image/') == true;
+              final hasVideo =
+                  mediaUrl != null &&
+                  story.contentType?.toLowerCase().startsWith('video/') == true;
+              children.add(
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: _statusCard(
+                    context,
+                    provider,
+                    statuses,
+                    story,
+                    style,
+                    mediaUrl,
+                    hasImage,
+                    hasVideo,
+                  ),
+                ),
+              );
+            }
+          }
           return RefreshIndicator(
             onRefresh: () => provider.load(scope: 'camp', forceRefresh: true),
-            child: ListView.separated(
+            child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-              itemCount: statuses.isEmpty ? 2 : statuses.length + 1,
-              separatorBuilder: (_, _) => const SizedBox(height: 12),
-              itemBuilder: (context, index) {
+              children: children,
+            ),
+          );
+          /* LEGACY_SEPARATED_LIST_REMOVED
                 if (index == 0) {
                   return CampStatusRail(
                     own: own,
@@ -567,8 +659,118 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
                 );
               },
             ),
+          ); */
+        },
+      ),
+    );
+  }
+
+  Widget _statusCard(
+    BuildContext context,
+    StoriesProvider provider,
+    List<Story> statuses,
+    Story story,
+    StoryStyle style,
+    String? mediaUrl,
+    bool hasImage,
+    bool hasVideo,
+  ) {
+    final foreground = hasImage ? Colors.white : style.foreground;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      elevation: 3,
+      child: InkWell(
+        onTap: () {
+          final group = statuses
+              .where((item) => item.userId == story.userId)
+              .toList(growable: false);
+          final initial = group.indexWhere((item) => item.id == story.id);
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => StatusViewerScreen(
+                stories: group,
+                initialIndex: initial < 0 ? 0 : initial,
+                provider: provider,
+              ),
+            ),
           );
         },
+        child: Container(
+          height: 180,
+          decoration: BoxDecoration(
+            color: hasImage ? null : style.background,
+            image: hasImage
+                ? DecorationImage(
+                    image: NetworkImage(mediaUrl!),
+                    fit: BoxFit.cover,
+                  )
+                : null,
+          ),
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  GriotAvatar(avatarUrl: story.avatarUrl, radius: 18),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      story.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: foreground,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    _timeLeft(story.expiresAt),
+                    style: TextStyle(
+                      color: foreground.withValues(alpha: .8),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+              if (story.text?.trim().isNotEmpty == true) ...[
+                const Spacer(),
+                Text(
+                  story.text!.trim(),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: foreground,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ] else if (hasVideo) ...[
+                const Spacer(),
+                Icon(
+                  Icons.play_circle_fill_rounded,
+                  size: 42,
+                  color: foreground,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Video status · Tap to play',
+                  style: TextStyle(color: foreground),
+                ),
+              ] else if (mediaUrl != null) ...[
+                const Spacer(),
+                Text(
+                  'Photo status · Tap to view',
+                  style: TextStyle(
+                    color: foreground,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -19,19 +19,32 @@ class StoriesApiService {
     // Production has returned both `{data: [...]}` and `{data: {stories: [...]}}`
     // over the lifetime of the endpoint. Accept both so a successful response
     // cannot silently become an empty Camp Status rail.
-    dynamic data = response is Map
-        ? (response['data'] ??
-              response['stories'] ??
-              response['statuses'] ??
-              response['items'])
-        : response;
-    if (data is Map) {
-      data = data['stories'] ?? data['statuses'] ?? data['items'];
+    // Be tolerant of the response envelope used by older deployments
+    // (`data`, `result`, or `payload`, sometimes nested more than once).
+    // A successful response must never become a blank Camp Status page just
+    // because one proxy added another envelope.
+    dynamic data = response;
+    for (var depth = 0; depth < 4 && data is Map; depth++) {
+      final map = Map<String, dynamic>.from(data);
+      final next =
+          map['stories'] ??
+          map['statuses'] ??
+          map['items'] ??
+          map['data'] ??
+          map['result'] ??
+          map['payload'];
+      if (next == null || identical(next, data)) break;
+      data = next;
     }
     return data is List
         ? data
               .whereType<Map>()
-              .map((e) => Story.fromJson(Map<String, dynamic>.from(e)))
+              .map(
+                (e) => Story.fromJson(
+                  Map<String, dynamic>.from(e),
+                  fallbackScope: scope,
+                ),
+              )
               .toList()
         : <Story>[];
   }

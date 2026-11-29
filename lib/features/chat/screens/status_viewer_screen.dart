@@ -36,6 +36,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
   bool _videoReady = false;
   String? _videoError;
   bool _audioReady = false;
+  Map<String, String>? _mediaHeaders;
   bool _advancing = false;
   bool _pausedForReply = false;
   bool _heldToPause = false;
@@ -233,6 +234,9 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
     _audioReady = false;
     final mediaUrl = _mediaUrl(story);
     final accessToken = await AuthStorageService().getAccessToken();
+    _mediaHeaders = accessToken == null || accessToken.isEmpty
+        ? null
+        : <String, String>{'Authorization': 'Bearer $accessToken'};
     if (!mounted || _story.id != story.id) return;
     if (_isVideoStory(story) && mediaUrl != null) {
       final controller = VideoPlayerController.networkUrl(
@@ -950,6 +954,7 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
               padding: EdgeInsets.only(bottom: story.isOwn ? 0 : 106),
               child: CachedNetworkImage(
                 imageUrl: imageUrl,
+                httpHeaders: _mediaHeaders,
                 fit: BoxFit.contain,
                 width: double.infinity,
                 imageBuilder: (_, imageProvider) {
