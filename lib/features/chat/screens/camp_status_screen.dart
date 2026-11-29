@@ -946,7 +946,9 @@ class CampStatusRail extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         SizedBox(
-          height: 148,
+          // No content preview is rendered in the rail now, so avoid keeping
+          // the old preview-sized blank area before the feed categories.
+          height: 116,
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: [
