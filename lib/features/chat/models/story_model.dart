@@ -150,14 +150,16 @@ class Story {
         json['media_id']?.toString() ??
         media['id']?.toString();
     final mediaUrl = _resolveUrl(
-      json['mediaUrl']?.toString() ??
-          json['media_url']?.toString() ??
-          media['url']?.toString() ??
-          media['mediaUrl']?.toString() ??
-          media['media_url']?.toString() ??
-          (mediaId == null || mediaId.isEmpty || mediaId == 'null'
-              ? null
-              : '/api/media/$mediaId'),
+      _firstNonEmpty([
+        json['mediaUrl'],
+        json['media_url'],
+        media['url'],
+        media['mediaUrl'],
+        media['media_url'],
+        mediaId == null || mediaId.isEmpty || mediaId == 'null'
+            ? null
+            : '/api/media/$mediaId',
+      ]),
     );
     final declaredType =
         json['contentType']?.toString() ??
@@ -259,6 +261,16 @@ class Story {
     if (base == null || base.host.isEmpty) return value;
     final path = value.startsWith('/') ? value : '/$value';
     return '${base.scheme}://${base.host}${base.hasPort ? ':${base.port}' : ''}$path';
+  }
+
+  static String? _firstNonEmpty(Iterable<dynamic> values) {
+    for (final value in values) {
+      final text = value?.toString().trim();
+      if (text != null && text.isNotEmpty && text.toLowerCase() != 'null') {
+        return text;
+      }
+    }
+    return null;
   }
 }
 
