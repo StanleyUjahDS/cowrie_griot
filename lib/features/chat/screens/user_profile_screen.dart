@@ -18,6 +18,7 @@ import '../../../core/ui/widgets/griot_loader.dart';
 import '../../../core/ui/widgets/griot_avatar.dart';
 import '../../../core/ui/widgets/griot_plus_badge.dart';
 import '../../../core/ui/widgets/griot_pioneer_badge.dart';
+import '../../../core/ui/widgets/griot_owner_badge.dart';
 import '../../../core/ui/scaffolds/gradient_scaffold.dart';
 import '../widgets/chatting/fullscreen_media_viewer.dart';
 import '../widgets/chatting/report_content_sheet.dart';
@@ -597,6 +598,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                                 const SizedBox(width: 4),
                                 const GriotPioneerBadge(compact: true),
                               ],
+                              if (user.isOwner) ...[
+                                const SizedBox(width: 4),
+                                const GriotOwnerBadge(compact: true),
+                              ],
                             ],
                           ),
                           // Username
@@ -683,6 +688,30 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                   ),
                 ),
 
+              // Keep the social profile and Camp identity connected. Camp has
+              // its own content, status and interactions, so this is a
+              // navigation link rather than duplicating Camp UI here.
+              if (user.id.trim().isNotEmpty && !isBlockedByThem)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () => _openCampProfile(user),
+                        icon: const Icon(Icons.local_fire_department_outlined),
+                        label: const Text('View Camp profile'),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
               const SliverToBoxAdapter(child: SizedBox(height: 24)),
 
               // 4. Bio & Network Info
@@ -749,6 +778,15 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
       onTap: () => FullscreenMediaViewer.show(context, avatarUrl),
       child: avatar,
     );
+  }
+
+  void _openCampProfile(UserModel user) {
+    final currentId = context.read<UserProvider>().user?.id;
+    if (currentId != null && currentId == user.id) {
+      context.push('/camp/profile');
+      return;
+    }
+    context.push('/camp/profile/${Uri.encodeComponent(user.id)}');
   }
 
   Widget _buildInteractionRow(

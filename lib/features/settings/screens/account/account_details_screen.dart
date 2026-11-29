@@ -25,6 +25,7 @@ import 'widgets/settings_container.dart';
 import '../../../../core/ui/widgets/griot_loader.dart';
 import '../../../../core/ui/widgets/griot_plus_badge.dart';
 import '../../../../core/ui/widgets/griot_pioneer_badge.dart';
+import '../../../../core/ui/widgets/griot_owner_badge.dart';
 import '../../../../core/services/notification_service.dart';
 import '../../../../core/services/share_link_service.dart';
 
@@ -449,6 +450,10 @@ class _ProfileHero extends StatelessWidget {
             if (isPioneer) ...[
               const SizedBox(width: 4),
               const GriotPioneerBadge(compact: true),
+            ],
+            if (context.watch<UserProvider>().user?.isOwner == true) ...[
+              const SizedBox(width: 4),
+              const GriotOwnerBadge(compact: true),
             ],
           ],
         ),
