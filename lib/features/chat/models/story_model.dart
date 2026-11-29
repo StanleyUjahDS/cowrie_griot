@@ -145,12 +145,19 @@ class Story {
     final media = json['media'] is Map
         ? Map<String, dynamic>.from(json['media'] as Map)
         : <String, dynamic>{};
+    final mediaId =
+        json['mediaId']?.toString() ??
+        json['media_id']?.toString() ??
+        media['id']?.toString();
     final mediaUrl = _resolveUrl(
       json['mediaUrl']?.toString() ??
           json['media_url']?.toString() ??
           media['url']?.toString() ??
           media['mediaUrl']?.toString() ??
-          media['media_url']?.toString(),
+          media['media_url']?.toString() ??
+          (mediaId == null || mediaId.isEmpty || mediaId == 'null'
+              ? null
+              : '/api/media/$mediaId'),
     );
     final declaredType =
         json['contentType']?.toString() ??
