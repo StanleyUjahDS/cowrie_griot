@@ -63,6 +63,70 @@ class _MessageDeliveryIcon extends StatelessWidget {
   }
 }
 
+class _CollapsibleMessageText extends StatefulWidget {
+  final String text;
+  final TextStyle textStyle;
+  final InlineSpan? richText;
+  final Color foreground;
+
+  const _CollapsibleMessageText({
+    required this.text,
+    required this.textStyle,
+    required this.foreground,
+    this.richText,
+  });
+
+  @override
+  State<_CollapsibleMessageText> createState() => _CollapsibleMessageTextState();
+}
+
+class _CollapsibleMessageTextState extends State<_CollapsibleMessageText>
+    with AutomaticKeepAliveClientMixin {
+  bool _expanded = false;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final content = widget.richText == null
+        ? Text(
+            widget.text,
+            style: widget.textStyle,
+            maxLines: _expanded ? null : 12,
+            overflow: TextOverflow.clip,
+          )
+        : Text.rich(
+            widget.richText!,
+            maxLines: _expanded ? null : 12,
+            overflow: TextOverflow.clip,
+          );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        content,
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton(
+            onPressed: () => setState(() => _expanded = !_expanded),
+            style: TextButton.styleFrom(
+              foregroundColor: widget.foreground,
+              padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 2),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              _expanded ? 'Show less' : 'Read more',
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class MessageBubble extends StatelessWidget {
   final ChatMessage message;
   final bool isMe;
@@ -1887,55 +1951,14 @@ class MessageBubble extends StatelessWidget {
           ? Text(message.text, style: textStyle, textAlign: TextAlign.start)
           : Text.rich(richText);
     }
-    final foreground = isMe ? colorScheme.onPrimary : colorScheme.primary;
-    var expanded = false;
-    // Keep one copy of the message in the bubble. Expansion changes the
-    // existing text's constraints instead of appending a second copy in
-    // an ExpansionTile child, which previously caused double rendering.
-    return StatefulBuilder(
-      builder: (context, setInnerState) {
-        final content = richText == null
-            ? Text(
-                message.text,
-                style: textStyle,
-                textAlign: TextAlign.start,
-                maxLines: expanded ? null : 12,
-                overflow: TextOverflow.clip,
-              )
-            : Text.rich(
-                richText,
-                maxLines: expanded ? null : 12,
-                overflow: TextOverflow.clip,
-              );
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            content,
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton(
-                onPressed: () {
-                  expanded = !expanded;
-                  setInnerState(() {});
-                },
-                style: TextButton.styleFrom(
-                  foregroundColor: foreground,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 0,
-                    vertical: 2,
-                  ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: Text(
-                  expanded ? 'Show less' : 'Read more',
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+    // Keep expansion in a real State object. StatefulBuilder's local variable
+    // was recreated whenever receipts, reactions, or pagination rebuilt the
+    // bubble, making an expanded message collapse immediately.
+    return _CollapsibleMessageText(
+      text: message.text,
+      textStyle: textStyle,
+      richText: richText,
+      foreground: isMe ? colorScheme.onPrimary : colorScheme.primary,
     );
   }
 
