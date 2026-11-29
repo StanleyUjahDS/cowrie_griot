@@ -1316,6 +1316,9 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
       // Keep the current cards mounted while the fresh data arrives. This is
       // the same interaction users expect from a social feed refresh.
       unawaited(_loadTales());
+      unawaited(
+        context.read<StoriesProvider>().load(scope: 'camp', forceRefresh: true),
+      );
       unawaited(_loadSpaces(forceRefresh: true, silent: true));
       unawaited(_loadUpcomingSpaces(forceRefresh: true, silent: true));
     }
@@ -1387,6 +1390,9 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
       unawaited(_loadUpcomingSpaces(forceRefresh: true, silent: true));
       final provider = _messagingProvider;
       if (provider != null) unawaited(provider.refreshNotifications());
+      unawaited(
+        context.read<StoriesProvider>().load(scope: 'camp', forceRefresh: true),
+      );
     }
   }
 
