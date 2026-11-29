@@ -871,6 +871,7 @@ class _CampTaleTextState extends State<CampTaleText> {
             uri.path.startsWith('/circle/') ||
             uri.path.startsWith('/channel/') ||
             uri.path.startsWith('/join') ||
+            uri.path == '/call/join' ||
             uri.path.startsWith('/plus'));
     if (internal) {
       await DeepLinkService.instance.handleUri(
@@ -930,9 +931,7 @@ class _CampTaleTextState extends State<CampTaleText> {
             fontStyle: isTag ? FontStyle.italic : FontStyle.normal,
             // Tags remain tappable and recognizable without looking like a
             // raw URL. Links keep their normal underline below.
-            decoration: isTag
-                ? TextDecoration.none
-                : TextDecoration.underline,
+            decoration: isTag ? TextDecoration.none : TextDecoration.underline,
             backgroundColor: isTag
                 ? Theme.of(context).colorScheme.tertiary.withValues(alpha: 0.14)
                 : null,

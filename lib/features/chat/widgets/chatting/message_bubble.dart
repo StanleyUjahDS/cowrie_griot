@@ -1654,6 +1654,7 @@ class MessageBubble extends StatelessWidget {
                     host == 'griot.network' || host == 'www.griot.network';
                 if (isInternal &&
                     (path.startsWith('/join') ||
+                        path == '/call/join' ||
                         path.startsWith('/plus') ||
                         path.startsWith('/profile/') ||
                         path.startsWith('/group/') ||
