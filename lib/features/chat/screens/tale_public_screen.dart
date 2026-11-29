@@ -1956,6 +1956,9 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                                             color: viewerDownvoted
                                                 ? colors.error
                                                 : null,
+                                            onCountPressed: downvotes > 0
+                                                ? () => _showTaleInteractionActors('downvotes')
+                                                : null,
                                             onPressed: _voting
                                                 ? null
                                                 : () => _vote(
