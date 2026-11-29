@@ -27,6 +27,28 @@ class CampStatusScreen extends StatefulWidget {
   State<CampStatusScreen> createState() => _CampStatusScreenState();
 }
 
+bool _campStatusIsImage(Story story, String? mediaUrl) {
+  if (mediaUrl == null || mediaUrl.isEmpty) return false;
+  final type = story.contentType?.trim().toLowerCase() ?? '';
+  if (type == 'image' || type.startsWith('image/') || type == 'photo') {
+    return true;
+  }
+  final path =
+      Uri.tryParse(mediaUrl)?.path.toLowerCase() ?? mediaUrl.toLowerCase();
+  if (RegExp(r'\.(jpe?g|png|gif|webp|heic|heif)(?:$|\?)').hasMatch(path)) {
+    return true;
+  }
+  final video =
+      type == 'video' ||
+      type.startsWith('video/') ||
+      RegExp(r'\.(mp4|mov|m4v|webm|m3u8)(?:$|\?)').hasMatch(path);
+  final audio =
+      type == 'audio' ||
+      type.startsWith('audio/') ||
+      RegExp(r'\.(mp3|m4a|wav|aac|ogg)(?:$|\?)').hasMatch(path);
+  return !video && !audio;
+}
+
 class _CampStatusScreenState extends State<CampStatusScreen> {
   final _text = TextEditingController();
   final _picker = ImagePicker();
@@ -474,10 +496,7 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
               final style = StoryStyle.forTheme(context, story.styleKey);
               final mediaUrl = _absoluteMediaUrl(story.mediaUrl);
               final contentType = story.contentType?.toLowerCase().trim();
-              final hasImage =
-                  mediaUrl != null &&
-                  (contentType?.startsWith('image') == true ||
-                      contentType == 'photo');
+              final hasImage = _campStatusIsImage(story, mediaUrl);
               final hasVideo =
                   mediaUrl != null && contentType?.startsWith('video') == true;
               children.add(
