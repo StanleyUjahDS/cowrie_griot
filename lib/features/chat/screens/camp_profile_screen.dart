@@ -3495,10 +3495,7 @@ class _CampProfileScreenState extends State<CampProfileScreen>
   }
 
   Future<void> _toggleAuthorTaleNotifications() async {
-    final id =
-        _loadedPublicUser?.id ??
-        widget.profileUser?.id ??
-        widget.profileIdentifier;
+    final id = _loadedPublicUser?.id ?? widget.profileUser?.id;
     if (id == null || _updatingAuthorTaleNotifications) return;
     final next = !_authorTaleNotifications;
     setState(() => _updatingAuthorTaleNotifications = true);
