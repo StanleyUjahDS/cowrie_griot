@@ -27,6 +27,7 @@ import '../../users/services/user_api_service.dart';
 import '../../golds/services/golds_api_service.dart';
 import '../services/messaging_api_service.dart';
 import '../models/chat_user.dart';
+import '../models/space_model.dart';
 import '../models/tale_categories.dart';
 import '../widgets/camp_tip_sheet.dart';
 import '../widgets/camp_card_shimmer.dart';
@@ -265,7 +266,7 @@ class _CampProfileScreenState extends State<CampProfileScreen>
   }
 
   Future<void> _deleteTale(Map<String, dynamic> tale) async {
-    final taleId = tale['id']?.toString();
+    final taleId = _taleIdentifier(tale);
     if (taleId == null || taleId.isEmpty) return;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -547,13 +548,28 @@ class _CampProfileScreenState extends State<CampProfileScreen>
             ]);
       if (!mounted) return;
       List<Map<String, dynamic>> items(Map<String, dynamic> data) {
+        Map<String, dynamic> normalizeItem(Map item) {
+          var value = Map<String, dynamic>.from(item);
+          // Profile endpoints have returned both bare Tale objects and
+          // activity-style wrappers (`tale`, `item`, or `data`). Unwrap the
+          // latter before cards are built so their ids remain actionable.
+          for (final key in const ['tale', 'item', 'result']) {
+            final nested = value[key];
+            if (nested is Map &&
+                (nested['id'] != null ||
+                    nested['tale_id'] != null ||
+                    nested['taleId'] != null)) {
+              value = {...value, ...Map<String, dynamic>.from(nested)};
+              break;
+            }
+          }
+          return value;
+        }
+
         Object? current = data;
         for (var depth = 0; depth < 5; depth++) {
           if (current is List) {
-            return current
-                .whereType<Map>()
-                .map((item) => Map<String, dynamic>.from(item))
-                .toList();
+            return current.whereType<Map>().map(normalizeItem).toList();
           }
           if (current is! Map) break;
           final map = Map<String, dynamic>.from(current);
@@ -566,10 +582,7 @@ class _CampProfileScreenState extends State<CampProfileScreen>
           ]) {
             final value = map[key];
             if (value is List) {
-              return value
-                  .whereType<Map>()
-                  .map((item) => Map<String, dynamic>.from(item))
-                  .toList();
+              return value.whereType<Map>().map(normalizeItem).toList();
             }
           }
           current = map['data'];
@@ -619,7 +632,7 @@ class _CampProfileScreenState extends State<CampProfileScreen>
           first['threadParts'] = parts
               .map(
                 (part) => <String, dynamic>{
-                  'id': part['id'],
+                  'id': _taleIdentifier(part),
                   'content': '${part['content'] ?? part['text'] ?? ''}'.trim(),
                   'mediaUrl': part['mediaUrl'] ?? part['media_url'],
                   'mediaUrls': part['mediaUrls'] ?? part['media_urls'],
@@ -779,6 +792,9 @@ class _CampProfileScreenState extends State<CampProfileScreen>
                     case 'interests':
                       unawaited(_editCampInterests());
                       break;
+                    case 'status':
+                      context.push('/camp/status');
+                      break;
                     case 'profile':
                       if (user != null) {
                         context.push('/user/profile', extra: user);
@@ -795,6 +811,15 @@ class _CampProfileScreenState extends State<CampProfileScreen>
                       title: Text('Share Camp Profile'),
                     ),
                   ),
+                  if (!widget.isPublic)
+                    const PopupMenuItem(
+                      value: 'status',
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.auto_awesome_outlined),
+                        title: Text('Camp Status'),
+                      ),
+                    ),
                   if (!widget.isPublic)
                     const PopupMenuItem(
                       value: 'drafts',
@@ -1708,8 +1733,7 @@ class _CampProfileScreenState extends State<CampProfileScreen>
     required bool canDelete,
   }) {
     final colors = Theme.of(context).colorScheme;
-    final taleId = (tale['id'] ?? tale['tale_id'] ?? tale['taleId'])
-        ?.toString();
+    final taleId = _taleIdentifier(tale);
     final threadId = (tale['threadId'] ?? tale['thread_id'])?.toString();
     final threadCount =
         int.tryParse('${tale['threadCount'] ?? tale['thread_count'] ?? 1}') ??
@@ -2181,6 +2205,15 @@ class _CampProfileScreenState extends State<CampProfileScreen>
     );
   }
 
+  /// Camp profile responses have used all three names over time. Keep every
+  /// profile action (open, delete, vote, retell) on the same canonical id so
+  /// a card never navigates to `/tale/null` or a broken reader.
+  String? _taleIdentifier(Map<String, dynamic> tale) {
+    final value = tale['id'] ?? tale['tale_id'] ?? tale['taleId'];
+    final id = value?.toString().trim();
+    return id == null || id.isEmpty ? null : id;
+  }
+
   void _openAuthorCampProfile(String authorId) {
     final ownId = context.read<UserProvider>().user?.id;
     if (ownId == authorId) {
@@ -2468,7 +2501,7 @@ class _CampProfileScreenState extends State<CampProfileScreen>
       ),
     );
     if (!mounted) return;
-    final taleId = tale['id']?.toString();
+    final taleId = _taleIdentifier(tale);
     if (taleId == null || taleId.isEmpty) return;
     final content = '${tale['content'] ?? tale['text'] ?? ''}';
     if (choice == 'retell') {
@@ -2488,7 +2521,7 @@ class _CampProfileScreenState extends State<CampProfileScreen>
   }
 
   Future<void> _retellCampTale(Map<String, dynamic> tale) async {
-    final taleId = tale['id']?.toString();
+    final taleId = _taleIdentifier(tale);
     if (taleId == null || taleId.isEmpty) return;
     await context.push(
       '/campfires/tales/create',
@@ -2510,7 +2543,7 @@ class _CampProfileScreenState extends State<CampProfileScreen>
   }
 
   Future<void> _voteCampTale(Map<String, dynamic> tale, String? vote) async {
-    final taleId = tale['id']?.toString();
+    final taleId = _taleIdentifier(tale);
     if (taleId == null || taleId.isEmpty) return;
     try {
       final result = await context.read<MessagingApiService>().voteOnTale(
@@ -2520,7 +2553,7 @@ class _CampProfileScreenState extends State<CampProfileScreen>
       if (!mounted) return;
       setState(() {
         final index = _campTales.indexWhere(
-          (item) => item['id']?.toString() == taleId,
+          (item) => _taleIdentifier(item) == taleId,
         );
         if (index == -1) return;
         final updated = Map<String, dynamic>.from(_campTales[index]);
@@ -2528,6 +2561,10 @@ class _CampProfileScreenState extends State<CampProfileScreen>
             result['upvoteCount'] ?? result['upvote_count'] ?? 0;
         updated['downvoteCount'] =
             result['downvoteCount'] ?? result['downvote_count'] ?? 0;
+        if (result.containsKey('viewCount') ||
+            result.containsKey('view_count')) {
+          updated['viewCount'] = result['viewCount'] ?? result['view_count'];
+        }
         if (result.containsKey('viewerUpvoted') ||
             result.containsKey('viewer_upvoted')) {
           updated['viewerUpvoted'] =
@@ -2564,7 +2601,8 @@ class _CampProfileScreenState extends State<CampProfileScreen>
   }
 
   Widget _campfireCard(BuildContext context, Map<String, dynamic> campfire) {
-    final status = '${campfire['status'] ?? 'past'}';
+    final rawStatus = '${campfire['status'] ?? 'past'}'.trim().toLowerCase();
+    final status = rawStatus.isEmpty ? 'past' : rawStatus;
     final campfireId =
         (campfire['id'] ?? campfire['space_id'] ?? campfire['spaceId'])
             ?.toString();
@@ -2593,25 +2631,41 @@ class _CampProfileScreenState extends State<CampProfileScreen>
     return CampTaleCardSurface(
       padding: EdgeInsets.zero,
       child: ListTile(
+        contentPadding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+        minVerticalPadding: 8,
+        horizontalTitleGap: 12,
+        visualDensity: VisualDensity.standard,
         leading: GriotAvatar(
-          radius: 22,
+          radius: 24,
           avatarUrl: (author['avatarUrl'] ?? author['avatar_url'])?.toString(),
         ),
         title: Text(
           '${campfire['title'] ?? 'Campfire'}',
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w900,
+          ),
         ),
-        subtitle: Text(
-          '${status[0].toUpperCase()}${status.substring(1)} Campfire'
-          '${recordingCount > 0 ? ' · $recordingCount recording${recordingCount == 1 ? '' : 's'}' : ''}',
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 5),
+          child: Text(
+            '${status[0].toUpperCase()}${status.substring(1)} Campfire'
+            '${recordingCount > 0 ? ' · $recordingCount recording${recordingCount == 1 ? '' : 's'}' : ''}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
         ),
         onTap: status == 'live' && campfireId != null
             ? () => context.push(
                 '/calls/$campfireId',
                 extra: {
                   'type': 'space',
-                  'mode': '${campfire['mode'] ?? 'voice'}',
+                  'mode': SpaceModel.canonicalCampfireMode(campfire['mode']),
                   'title': '${campfire['title'] ?? 'Campfire'}',
                 },
               )
