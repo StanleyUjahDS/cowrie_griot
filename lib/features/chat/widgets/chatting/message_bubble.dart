@@ -167,7 +167,8 @@ class MessageBubble extends StatelessWidget {
                     ),
                     constraints: BoxConstraints(
                       maxWidth:
-                          MediaQuery.of(context).size.width * 0.84 -
+                          MediaQuery.of(context).size.width *
+                              (isIncomingGroupMessage ? 0.92 : 0.84) -
                           (isIncomingGroupMessage ? 50 : 0),
                       minWidth: 60,
                     ),
@@ -1552,14 +1553,10 @@ class MessageBubble extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (_storyReplyData != null) _buildStoryReplyHeader(context),
-              Text(
-                message.text,
-                style: textStyle,
-                textAlign: TextAlign.start,
-                maxLines: isLong ? 12 : null,
-                overflow: isLong ? TextOverflow.fade : TextOverflow.clip,
+              _buildCollapsibleMessageText(
+                textStyle: textStyle,
+                isLong: isLong,
               ),
-              if (isLong) _buildReadMoreButton(context),
               if (message.isEdited) _buildEditedLabel(),
             ],
           );
@@ -1603,9 +1600,7 @@ class MessageBubble extends StatelessWidget {
             fontStyle: isTag ? FontStyle.italic : FontStyle.normal,
             // Mentions and hashtags are interactive tags, not web links.
             // Keep them visibly distinct without the browser-style underline.
-            decoration: isTag
-                ? TextDecoration.none
-                : TextDecoration.underline,
+            decoration: isTag ? TextDecoration.none : TextDecoration.underline,
             backgroundColor: isTag
                 ? (isMe
                       ? colorScheme.onPrimary.withValues(alpha: 0.12)
@@ -1709,12 +1704,11 @@ class MessageBubble extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (_storyReplyData != null) _buildStoryReplyHeader(context),
-            Text.rich(
-              TextSpan(children: children, style: textStyle),
-              maxLines: isLong ? 12 : null,
-              overflow: isLong ? TextOverflow.fade : TextOverflow.clip,
+            _buildCollapsibleMessageText(
+              textStyle: textStyle,
+              isLong: isLong,
+              richText: TextSpan(children: children, style: textStyle),
             ),
-            if (isLong) _buildReadMoreButton(context),
             if (message.isEdited) _buildEditedLabel(),
             if (firstUrl != null && !message.isMedia && !message.isFile)
               LinkPreviewWidget(url: firstUrl, isMe: isMe),
@@ -1802,114 +1796,63 @@ class MessageBubble extends StatelessWidget {
     return exceeded;
   }
 
-  Widget _buildReadMoreButton(BuildContext context) {
+  Widget _buildCollapsibleMessageText({
+    required TextStyle textStyle,
+    required bool isLong,
+    InlineSpan? richText,
+  }) {
+    if (!isLong) {
+      return richText == null
+          ? Text(message.text, style: textStyle, textAlign: TextAlign.start)
+          : Text.rich(richText);
+    }
     final foreground = isMe ? colorScheme.onPrimary : colorScheme.primary;
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: TextButton(
-        onPressed: () => _showFullMessage(context),
-        style: TextButton.styleFrom(
-          foregroundColor: foreground,
-          backgroundColor: foreground.withValues(alpha: isMe ? .16 : .10),
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-          minimumSize: Size.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          visualDensity: VisualDensity.compact,
-        ),
-        child: const Text(
-          'Read more',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showFullMessage(BuildContext context) async {
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        final colors = Theme.of(dialogContext).colorScheme;
-        final bubbleColor = isMe ? colors.primary : colors.surfaceContainerLow;
-        final textColor = isMe ? colors.onPrimary : colors.onSurface;
-        return Dialog(
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 18,
-            vertical: 28,
-          ),
-          backgroundColor: Colors.transparent,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: 720,
-              maxHeight: MediaQuery.sizeOf(dialogContext).height * .82,
-            ),
-            child: Material(
-              color: bubbleColor,
-              elevation: 16,
-              shadowColor: colors.shadow.withValues(alpha: .45),
-              borderRadius: BorderRadius.circular(26),
-              clipBehavior: Clip.antiAlias,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(22, 20, 18, 12),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Message',
-                            style: TextStyle(
-                              color: textColor.withValues(alpha: .72),
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: .2,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Close',
-                          onPressed: () => Navigator.pop(dialogContext),
-                          icon: Icon(Icons.close_rounded, color: textColor),
-                        ),
-                      ],
-                    ),
-                    Flexible(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: SelectableText(
-                          message.text,
-                          style: TextStyle(
-                            color: textColor,
-                            fontSize: 18,
-                            height: 1.42,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ),
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: TextButton(
-                        onPressed: () => Navigator.pop(dialogContext),
-                        style: TextButton.styleFrom(
-                          foregroundColor: textColor,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                        ),
-                        child: const Text('Close'),
-                      ),
-                    ),
-                  ],
+    var expanded = false;
+    // Keep one copy of the message in the bubble. Expansion changes the
+    // existing text's constraints instead of appending a second copy in
+    // an ExpansionTile child, which previously caused double rendering.
+    return StatefulBuilder(
+      builder: (context, setInnerState) {
+        final content = richText == null
+            ? Text(
+                message.text,
+                style: textStyle,
+                textAlign: TextAlign.start,
+                maxLines: expanded ? null : 12,
+                overflow: TextOverflow.clip,
+              )
+            : Text.rich(
+                richText,
+                maxLines: expanded ? null : 12,
+                overflow: TextOverflow.clip,
+              );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            content,
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                onPressed: () {
+                  expanded = !expanded;
+                  setInnerState(() {});
+                },
+                style: TextButton.styleFrom(
+                  foregroundColor: foreground,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 0,
+                    vertical: 2,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Text(
+                  expanded ? 'Show less' : 'Read more',
+                  style: const TextStyle(fontWeight: FontWeight.w800),
                 ),
               ),
             ),
-          ),
+          ],
         );
       },
     );
@@ -2528,8 +2471,12 @@ class MessageBubble extends StatelessWidget {
       );
     }
 
-    final String network =
-        tipData['network']?.toString().toUpperCase() ?? 'UNKNOWN';
+    final bool isGolds =
+        tipData['kind']?.toString() == 'golds' ||
+        tipData['asset']?.toString() == 'griot_golds';
+    final String network = isGolds
+        ? 'GRIOT GOLDS'
+        : (tipData['network']?.toString().toUpperCase() ?? 'UNKNOWN');
     final String status =
         tipData['status']?.toString().toUpperCase() ?? 'CONFIRMED';
     final bool isBatch = tipData['isBatch'] == true;
@@ -2538,8 +2485,9 @@ class MessageBubble extends StatelessWidget {
         ? tipData['tokenSymbol'].toString().toUpperCase()
         : 'TOKEN';
     final String tokenName = tipData['tokenName']?.toString().trim() ?? '';
-    final String amountText =
-        tipData['amountDisplay']?.toString().trim().isNotEmpty == true
+    final String amountText = isGolds && tipData['amount'] != null
+        ? '${tipData['amount']} Griot Golds'
+        : tipData['amountDisplay']?.toString().trim().isNotEmpty == true
         ? TipDisplay.amount(tipData['amountDisplay'].toString())
         : TipDisplay.amount(message.text);
     final rawNames = tipData['recipientNames'];
@@ -2575,7 +2523,9 @@ class MessageBubble extends StatelessWidget {
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
-                  Icons.volunteer_activism_outlined,
+                  isGolds
+                      ? Icons.auto_awesome_rounded
+                      : Icons.volunteer_activism_outlined,
                   size: 18,
                   color: colorScheme.tertiary,
                 ),
@@ -2629,7 +2579,12 @@ class MessageBubble extends StatelessWidget {
             height: 1,
           ),
           const SizedBox(height: 12),
-          _buildTipInfoRow(context, 'Network', network, Icons.lan_outlined),
+          _buildTipInfoRow(
+            context,
+            isGolds ? 'Asset' : 'Network',
+            network,
+            isGolds ? Icons.auto_awesome_rounded : Icons.lan_outlined,
+          ),
           const SizedBox(height: 6),
           _buildTipInfoRow(
             context,
