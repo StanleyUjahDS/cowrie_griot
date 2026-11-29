@@ -396,6 +396,18 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
                     },
             ),
           ];
+          // Camp Status is represented by the circular rail. Keep this route
+          // as the creation/viewing entry point, but do not duplicate every
+          // status as a second vertical card list.
+          if (children.isNotEmpty) {
+            return RefreshIndicator(
+              onRefresh: () => provider.load(scope: 'camp', forceRefresh: true),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                children: children,
+              ),
+            );
+          }
           if (statuses.isEmpty) {
             children.add(
               Padding(
