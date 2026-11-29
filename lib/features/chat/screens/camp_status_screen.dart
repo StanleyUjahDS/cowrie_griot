@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import '../../../core/services/notification_service.dart';
 import '../../../core/ui/widgets/griot_avatar.dart';
+import '../../../core/ui/widgets/griot_feed_media.dart';
 import '../../../core/network/api_config.dart';
 import '../models/story_model.dart';
 import '../providers/stories_provider.dart';
@@ -410,12 +411,7 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: Row(
                 children: [
-                  Expanded(
-                    child: Divider(
-                      height: 1,
-                      thickness: 1,
-                    ),
-                  ),
+                  Expanded(child: Divider(height: 1, thickness: 1)),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     child: Text(
@@ -427,12 +423,7 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
                       ),
                     ),
                   ),
-                  Expanded(
-                    child: Divider(
-                      height: 1,
-                      thickness: 1,
-                    ),
-                  ),
+                  Expanded(child: Divider(height: 1, thickness: 1)),
                 ],
               ),
             ),
@@ -444,8 +435,10 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
           // status as a second vertical card list.
           if (children.isNotEmpty) {
             return RefreshIndicator(
+              triggerMode: RefreshIndicatorTriggerMode.anywhere,
               onRefresh: () => provider.load(scope: 'camp', forceRefresh: true),
               child: ListView(
+                physics: campScrollPhysics,
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                 children: children,
               ),
@@ -480,12 +473,13 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
             for (final story in statuses) {
               final style = StoryStyle.forTheme(context, story.styleKey);
               final mediaUrl = _absoluteMediaUrl(story.mediaUrl);
+              final contentType = story.contentType?.toLowerCase().trim();
               final hasImage =
                   mediaUrl != null &&
-                  story.contentType?.toLowerCase().startsWith('image/') == true;
+                  (contentType?.startsWith('image') == true ||
+                      contentType == 'photo');
               final hasVideo =
-                  mediaUrl != null &&
-                  story.contentType?.toLowerCase().startsWith('video/') == true;
+                  mediaUrl != null && contentType?.startsWith('video') == true;
               children.add(
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
@@ -504,8 +498,10 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
             }
           }
           return RefreshIndicator(
+            triggerMode: RefreshIndicatorTriggerMode.anywhere,
             onRefresh: () => provider.load(scope: 'camp', forceRefresh: true),
             child: ListView(
+              physics: campScrollPhysics,
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
               children: children,
             ),
@@ -582,14 +578,14 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
                 final story = statuses[index - 1];
                 final style = StoryStyle.forTheme(context, story.styleKey);
                 final mediaUrl = _absoluteMediaUrl(story.mediaUrl);
+              final contentType = story.contentType?.toLowerCase().trim();
                 final hasImage =
                     mediaUrl != null &&
-                    story.contentType?.toLowerCase().startsWith('image/') ==
-                        true;
+                  (contentType?.startsWith('image') == true ||
+                      contentType == 'photo');
                 final hasVideo =
                     mediaUrl != null &&
-                    story.contentType?.toLowerCase().startsWith('video/') ==
-                        true;
+                  contentType?.startsWith('video') == true;
                 return Card(
                   clipBehavior: Clip.antiAlias,
                   elevation: 3,
@@ -752,77 +748,93 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
         },
         child: Container(
           height: 180,
-          decoration: BoxDecoration(
-            color: hasImage ? null : style.background,
-            image: hasImage
-                ? DecorationImage(
-                    image: NetworkImage(mediaUrl!),
-                    fit: BoxFit.cover,
-                  )
-                : null,
-          ),
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          color: hasImage ? null : style.background,
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              Row(
-                children: [
-                  GriotAvatar(avatarUrl: story.avatarUrl, radius: 18),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      story.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: foreground,
-                        fontWeight: FontWeight.w800,
+              if (hasImage)
+                GriotFeedMedia(
+                  url: mediaUrl!,
+                  fit: BoxFit.cover,
+                  cacheWidth: 900,
+                  errorIcon: Icons.image_not_supported_outlined,
+                ),
+              if (hasImage)
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.black26, Colors.black54],
+                    ),
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        GriotAvatar(avatarUrl: story.avatarUrl, radius: 18),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            story.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: foreground,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          _timeLeft(story.expiresAt),
+                          style: TextStyle(
+                            color: foreground.withValues(alpha: .8),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (story.text?.trim().isNotEmpty == true) ...[
+                      const Spacer(),
+                      Text(
+                        story.text!.trim(),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: foreground,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                    ),
-                  ),
-                  Text(
-                    _timeLeft(story.expiresAt),
-                    style: TextStyle(
-                      color: foreground.withValues(alpha: .8),
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
+                    ] else if (hasVideo) ...[
+                      const Spacer(),
+                      Icon(
+                        Icons.play_circle_fill_rounded,
+                        size: 42,
+                        color: foreground,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Video status · Tap to play',
+                        style: TextStyle(color: foreground),
+                      ),
+                    ] else if (mediaUrl != null) ...[
+                      const Spacer(),
+                      Text(
+                        'Photo status · Tap to view',
+                        style: TextStyle(
+                          color: foreground,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-              if (story.text?.trim().isNotEmpty == true) ...[
-                const Spacer(),
-                Text(
-                  story.text!.trim(),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: foreground,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ] else if (hasVideo) ...[
-                const Spacer(),
-                Icon(
-                  Icons.play_circle_fill_rounded,
-                  size: 42,
-                  color: foreground,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Video status · Tap to play',
-                  style: TextStyle(color: foreground),
-                ),
-              ] else if (mediaUrl != null) ...[
-                const Spacer(),
-                Text(
-                  'Photo status · Tap to view',
-                  style: TextStyle(
-                    color: foreground,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
             ],
           ),
         ),
