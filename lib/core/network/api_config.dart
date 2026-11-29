@@ -583,6 +583,8 @@ class ApiConfig {
       )
       .toString();
   static String messagingTale(String taleId) => '$messagingTales/$taleId';
+  static String messagingAuthorTaleNotifications(String userId) =>
+      '$messagingTales/$userId/tale-notifications';
   static String get messagingTaleBookmarks => '$messagingTales/bookmarks';
   static String messagingTaleBookmark(String taleId) =>
       '$messagingTaleBookmarks/$taleId';

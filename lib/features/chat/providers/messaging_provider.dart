@@ -636,6 +636,10 @@ class MessagingProvider extends ChangeNotifier {
           title = '$actorName mentioned you in a Tale';
           message = '$actorName mentioned you in a Griot Tale.';
           icon = Icons.alternate_email_rounded;
+        } else if (type == 'tale_new_from_followed_author') {
+          title = '$actorName posted a new Tale';
+          message = 'A creator you follow published a new Tale.';
+          icon = Icons.menu_book_rounded;
         } else if (type == 'camp_profile_follow') {
           title = '$actorName followed your Camp Profile';
           message = '$actorName is now following your Camp Profile.';

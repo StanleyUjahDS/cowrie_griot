@@ -332,6 +332,23 @@ class MessagingApiService {
     await _apiClient.delete(ApiConfig.messagingCampProfileFollow(userId));
   }
 
+  Future<bool> getAuthorTaleNotifications(String userId) async {
+    final response = await _apiClient.get(
+      ApiConfig.messagingAuthorTaleNotifications(userId),
+      forceRefresh: true,
+    );
+    final data = _getData(response);
+    return data is Map && data['enabled'] == true;
+  }
+
+  Future<void> enableAuthorTaleNotifications(String userId) async {
+    await _apiClient.post(ApiConfig.messagingAuthorTaleNotifications(userId));
+  }
+
+  Future<void> disableAuthorTaleNotifications(String userId) async {
+    await _apiClient.delete(ApiConfig.messagingAuthorTaleNotifications(userId));
+  }
+
   Future<Map<String, dynamic>> updateCampProfile({
     String? bio,
     String? bannerMediaId,

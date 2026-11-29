@@ -70,6 +70,8 @@ class _CampProfileScreenState extends State<CampProfileScreen>
   Map<String, dynamic>? _campProfile;
   bool _loadingCampProfile = false;
   bool _updatingFollow = false;
+  bool _authorTaleNotifications = false;
+  bool _updatingAuthorTaleNotifications = false;
   int? _campGoldBalance;
   List<Map<String, dynamic>> _campTales = const [];
   List<Map<String, dynamic>> _campfires = const [];
@@ -397,6 +399,16 @@ class _CampProfileScreenState extends State<CampProfileScreen>
         apiClient: context.read<ApiClient>(),
       ).getCampProfile(id);
       if (mounted) setState(() => _campProfile = data);
+      if (mounted && widget.isPublic && id != context.read<UserProvider>().user?.id) {
+        try {
+          final notifications = await MessagingApiService(
+            apiClient: context.read<ApiClient>(),
+          ).getAuthorTaleNotifications(id);
+          if (mounted) setState(() => _authorTaleNotifications = notifications);
+        } catch (_) {
+          // Older backends may not have the optional per-author preference yet.
+        }
+      }
       await _loadCampContent(id);
     } catch (_) {
       // The identity card remains useful if the Camp summary is unavailable.
@@ -1184,6 +1196,26 @@ class _CampProfileScreenState extends State<CampProfileScreen>
                                   : 'Follow',
                             ),
                           ),
+                        ),
+                        const SizedBox(width: 10),
+                        IconButton.filledTonal(
+                          tooltip: _authorTaleNotifications
+                              ? 'Turn off new Tale notifications'
+                              : 'Notify me about new Tales',
+                          onPressed: _updatingAuthorTaleNotifications
+                              ? null
+                              : _toggleAuthorTaleNotifications,
+                          icon: _updatingAuthorTaleNotifications
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : Icon(
+                                  _authorTaleNotifications
+                                      ? Icons.notifications_active_rounded
+                                      : Icons.notifications_none_rounded,
+                                ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
@@ -3427,6 +3459,32 @@ class _CampProfileScreenState extends State<CampProfileScreen>
       }
     } finally {
       if (mounted) setState(() => _updatingFollow = false);
+    }
+  }
+
+  Future<void> _toggleAuthorTaleNotifications() async {
+    final id = _loadedPublicUser?.id ?? widget.profileUser?.id;
+    if (id == null || _updatingAuthorTaleNotifications) return;
+    final next = !_authorTaleNotifications;
+    setState(() => _updatingAuthorTaleNotifications = true);
+    try {
+      final service = MessagingApiService(apiClient: context.read<ApiClient>());
+      if (next) {
+        await service.enableAuthorTaleNotifications(id);
+      } else {
+        await service.disableAuthorTaleNotifications(id);
+      }
+      if (mounted) setState(() => _authorTaleNotifications = next);
+      if (mounted) {
+        NotificationService.showInfo(
+          context,
+          next ? 'You will be notified about new Tales.' : 'Tale notifications turned off.',
+        );
+      }
+    } catch (error) {
+      if (mounted) NotificationService.showError(context, 'Could not update Tale notifications: $error');
+    } finally {
+      if (mounted) setState(() => _updatingAuthorTaleNotifications = false);
     }
   }
 
