@@ -75,7 +75,7 @@ class ConnectivityService extends ChangeNotifier {
     if (!online &&
         lastReachable != null &&
         DateTime.now().difference(lastReachable) <
-            const Duration(seconds: 15)) {
+            const Duration(seconds: 60)) {
       return;
     }
 
@@ -93,6 +93,11 @@ class ConnectivityService extends ChangeNotifier {
 
   void _showConnectivityBanner(bool online) {
     debugPrint('Connectivity: Showing banner (online: $online)');
+
+    // Connectivity plugins can emit duplicate `none` events during an iOS
+    // radio handoff. Never stack/re-show the same offline banner while the
+    // current one is already visible.
+    if (!online && _currentToast != null) return;
 
     // Safety check to ensure we don't try to show UI before the app is ready
     if (WidgetsBinding.instance.lifecycleState == null) {
