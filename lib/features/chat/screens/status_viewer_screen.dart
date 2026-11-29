@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:video_player/video_player.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:provider/provider.dart';
@@ -952,37 +951,34 @@ class _StatusViewerScreenState extends State<StatusViewerScreen>
           Center(
             child: Padding(
               padding: EdgeInsets.only(bottom: story.isOwn ? 0 : 106),
-              child: CachedNetworkImage(
-                imageUrl: imageUrl,
-                httpHeaders: _mediaHeaders,
+              child: Image.network(
+                imageUrl,
+                headers: _mediaHeaders,
                 fit: BoxFit.contain,
                 width: double.infinity,
-                imageBuilder: (_, imageProvider) {
-                  // Start the timer only after the first image frame is
-                  // available, so a slow media request cannot dismiss the
-                  // viewer while it is still showing a loader.
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted && _story.id == story.id && _progress == null) {
-                      _startProgress(const Duration(seconds: 5));
-                    }
-                  });
-                  return DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: style.background,
-                      image: DecorationImage(
-                        image: imageProvider,
-                        fit: BoxFit.contain,
-                      ),
+                filterQuality: FilterQuality.high,
+                frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+                  if (frame != null || wasSynchronouslyLoaded) {
+                    // Start the timer only after the first image frame is
+                    // available, so a slow media request cannot dismiss the
+                    // viewer while it is still showing a loader.
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted &&
+                          _story.id == story.id &&
+                          _progress == null) {
+                        _startProgress(const Duration(seconds: 5));
+                      }
+                    });
+                    return ColoredBox(color: style.background, child: child);
+                  }
+                  return ColoredBox(
+                    color: style.background,
+                    child: Center(
+                      child: CircularProgressIndicator(color: style.foreground),
                     ),
                   );
                 },
-                placeholder: (_, _) => ColoredBox(
-                  color: style.background,
-                  child: Center(
-                    child: CircularProgressIndicator(color: style.foreground),
-                  ),
-                ),
-                errorWidget: (_, _, _) => ColoredBox(
+                errorBuilder: (context, error, stackTrace) => ColoredBox(
                   color: style.background,
                   child: Center(
                     child: Icon(
