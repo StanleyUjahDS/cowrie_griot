@@ -405,11 +405,39 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
             // A single compact native placement keeps the status surface
             // useful while browsing without inserting ads into the full-screen
             // status viewer or between a user's status items.
-            const SizedBox(height: 14),
-            const CampNativeAdCard(
-              placement: 'Camp Status',
-              compact: true,
+            const SizedBox(height: 22),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Divider(
+                      height: 1,
+                      thickness: 1,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Text(
+                      'Sponsored',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: .5,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Divider(
+                      height: 1,
+                      thickness: 1,
+                    ),
+                  ),
+                ],
+              ),
             ),
+            const SizedBox(height: 8),
+            const CampNativeAdCard(placement: 'Camp Status', compact: true),
           ];
           // Camp Status is represented by the circular rail. Keep this route
           // as the creation/viewing entry point, but do not duplicate every
