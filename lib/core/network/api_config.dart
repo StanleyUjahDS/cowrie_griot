@@ -547,6 +547,12 @@ class ApiConfig {
       '${messagingCampProfile(userId)}/kudos';
   static String get messagingCampProfileSearch =>
       '$messagingCampProfiles/search';
+  static String messagingCampProfileSuggestions({
+    int limit = 12,
+    int offset = 0,
+  }) => Uri.parse('$messagingCampProfiles/suggestions')
+      .replace(queryParameters: {'limit': '$limit', 'offset': '$offset'})
+      .toString();
   static String get messagingCampProfileSaves => '$messagingCampProfiles/saves';
   static String get messagingCampProfileMe => '$messagingCampProfiles/me';
   static String messagingCampfireRecordings({int limit = 20, int offset = 0}) =>

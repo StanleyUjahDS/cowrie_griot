@@ -265,6 +265,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
   final List<SpaceModel> _spaces = [];
   final List<SpaceModel> _upcomingSpaces = [];
   final List<_LocalTale> _localTales = [];
+  final List<Map<String, dynamic>> _suggestionProfiles = [];
   final Map<String, bool> _suggestionFollowing = {};
   final Set<String> _loadingSuggestionProfiles = {};
   final Set<String> _followingSuggestions = {};
@@ -982,23 +983,39 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
 
   Future<void> _loadSuggestionProfiles({String? authorId}) async {
     if (!mounted) return;
-    final ownId = context.read<UserProvider>().user?.id;
     final service = context.read<MessagingApiService>();
-    final ids = authorId == null
-        ? _localTales
-              .map((tale) => tale.authorId?.trim())
-              .whereType<String>()
-              .where(
-                (id) =>
-                    id.isNotEmpty &&
-                    id != ownId &&
-                    !_suggestionFollowing.containsKey(id) &&
-                    !_hiddenSuggestionAuthors.contains(id),
-              )
-              .toSet()
-              .take(8)
-              .toList()
-        : <String>[authorId];
+    if (authorId == null) {
+      try {
+        final response = await service.getSuggestedCampProfiles(limit: 12);
+        final raw =
+            response['items'] ??
+            response['profiles'] ??
+            response['suggestions'];
+        if (mounted && raw is List) {
+          setState(() {
+            _suggestionProfiles
+              ..clear()
+              ..addAll(
+                raw.whereType<Map>().map(
+                  (item) => Map<String, dynamic>.from(item),
+                ),
+              );
+            for (final profile in _suggestionProfiles) {
+              final id = '${profile['id'] ?? ''}'.trim();
+              if (id.isNotEmpty) {
+                _suggestionFollowing[id] =
+                    profile['isFollowing'] == true ||
+                    profile['is_following'] == true;
+              }
+            }
+          });
+        }
+      } catch (_) {
+        // Suggestions are an enhancement; the feed remains usable offline.
+      }
+      return;
+    }
+    final ids = <String>[authorId];
     await Future.wait(
       ids.map((id) async {
         if (!_loadingSuggestionProfiles.add(id)) return;
@@ -2958,40 +2975,18 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
 
   Widget _discoverCampProfiles(BuildContext context, List<_LocalTale> tales) {
     final colors = Theme.of(context).colorScheme;
-    final profileScores = <String, double>{};
-    final profileTales = <String, _LocalTale>{};
-    for (final tale in tales) {
-      final id = tale.authorId?.trim();
-      if (id == null ||
-          id.isEmpty ||
-          id == context.read<UserProvider>().user?.id ||
-          _suggestionFollowing[id] == true ||
-          _hiddenSuggestionAuthors.contains(id)) {
-        continue;
-      }
-      profileTales.putIfAbsent(id, () => tale);
-      final interestBoost =
-          _campInterests.any(
-            (interest) => interest.toLowerCase() == tale.category.toLowerCase(),
-          )
-          ? 3.0
-          : 0.0;
-      profileScores[id] =
-          (profileScores[id] ?? 0) +
-          interestBoost +
-          1.0 +
-          math.log(1 + tale.likeCount + tale.commentCount * 2);
-    }
-    final profiles = profileTales.keys.toList()
-      ..sort(
-        (a, b) => (profileScores[b] ?? 0).compareTo(profileScores[a] ?? 0),
-      );
+    final profiles = _suggestionProfiles.where((profile) {
+      final id = '${profile['id'] ?? ''}'.trim();
+      return id.isNotEmpty &&
+          _suggestionFollowing[id] != true &&
+          !_hiddenSuggestionAuthors.contains(id);
+    }).toList();
     if (profiles.isEmpty) return const SizedBox.shrink();
     // Rotate equally-scored suggestions once per day so the row feels fresh
     // without reshuffling while the user is scrolling.
     final daySeed = DateTime.now().difference(DateTime(2024, 1, 1)).inDays;
     final shift = daySeed % profiles.length;
-    final rotatedProfiles = <String>[
+    final rotatedProfiles = <Map<String, dynamic>>[
       ...profiles.skip(shift),
       ...profiles.take(shift),
     ];
@@ -3004,7 +2999,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                'People you may like',
+                'People you may know',
                 style: TextStyle(
                   color: colors.onSurface,
                   fontWeight: FontWeight.w800,
@@ -3029,10 +3024,28 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
               itemCount: math.min(rotatedProfiles.length, 8),
               separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (context, index) {
-                final profileId = rotatedProfiles[index];
-                final tale = profileTales[profileId]!;
+                final profile = rotatedProfiles[index];
+                final profileId = '${profile['id'] ?? ''}';
+                final displayName =
+                    '${profile['displayName'] ?? profile['display_name'] ?? profile['username'] ?? 'Griot user'}';
+                final avatarUrl =
+                    '${profile['avatarUrl'] ?? profile['avatar_url'] ?? ''}';
+                final mutualCount =
+                    (profile['mutualCount'] ?? profile['mutual_count'] ?? 0)
+                        .toString();
+                final followers = (profile['followers'] ?? 0).toString();
+                final reason =
+                    '${profile['suggestionReason'] ?? profile['suggestion_reason'] ?? 'Suggested for you'}';
                 return InkWell(
-                  onTap: () => _openTaleAuthor(tale),
+                  onTap: () async {
+                    final ownId = context.read<UserProvider>().user?.id;
+                    if (profileId.isEmpty) return;
+                    await context.push(
+                      ownId == profileId
+                          ? '/camp/profile'
+                          : '/camp/profile/$profileId',
+                    );
+                  },
                   borderRadius: BorderRadius.circular(16),
                   child: Container(
                     width: 258,
@@ -3051,14 +3064,11 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
                       children: [
                         Row(
                           children: [
-                            GriotAvatar(
-                              radius: 24,
-                              avatarUrl: tale.authorAvatarUrl,
-                            ),
+                            GriotAvatar(radius: 24, avatarUrl: avatarUrl),
                             const SizedBox(width: 9),
                             Expanded(
                               child: Text(
-                                tale.authorName,
+                                displayName,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -3075,7 +3085,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
                         ),
                         const SizedBox(height: 7),
                         Text(
-                          'Because you may like ${tale.category}',
+                          reason,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -3087,9 +3097,9 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
                         const SizedBox(height: 3),
                         Expanded(
                           child: Text(
-                            tale.text.trim().isEmpty
-                                ? 'Shares updates with the Camp community.'
-                                : tale.text.trim(),
+                            mutualCount != '0'
+                                ? '$mutualCount mutual connection${mutualCount == '1' ? '' : 's'}'
+                                : '$followers followers · Discover their Camp Profile',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -3102,7 +3112,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
                         Row(
                           children: [
                             Text(
-                              '${tale.likeCount} likes · ${tale.commentCount} comments',
+                              'Camp Profile suggestion',
                               style: TextStyle(
                                 color: colors.onSurfaceVariant,
                                 fontSize: 10,

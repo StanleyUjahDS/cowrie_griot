@@ -312,6 +312,18 @@ class MessagingApiService {
     return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
   }
 
+  Future<Map<String, dynamic>> getSuggestedCampProfiles({
+    int limit = 12,
+    int offset = 0,
+  }) async {
+    final response = await _apiClient.get(
+      ApiConfig.messagingCampProfileSuggestions(limit: limit, offset: offset),
+      forceRefresh: true,
+    );
+    final data = _getData(response);
+    return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
+  }
+
   Future<void> followCampProfile(String userId) async {
     await _apiClient.post(ApiConfig.messagingCampProfileFollow(userId));
   }
