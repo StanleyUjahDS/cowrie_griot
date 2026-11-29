@@ -1534,6 +1534,8 @@ class MessageBubble extends StatelessWidget {
           fontWeight: FontWeight.w500,
         );
 
+    final mentionIndicator = _buildMentionIndicator(context, textStyle);
+
     final linkRegex = RegExp(
       r'(https?://[^\s<]+|0x[a-fA-F0-9]{40}|(?<![A-Za-z0-9_])@[A-Za-z0-9_.-]{2,32}|(?<![A-Za-z0-9_])#[A-Za-z0-9_]{2,64})',
     );
@@ -1552,6 +1554,7 @@ class MessageBubble extends StatelessWidget {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              ?mentionIndicator,
               if (_storyReplyData != null) _buildStoryReplyHeader(context),
               _buildCollapsibleMessageText(
                 textStyle: textStyle,
@@ -1704,6 +1707,7 @@ class MessageBubble extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            ?mentionIndicator,
             if (_storyReplyData != null) _buildStoryReplyHeader(context),
             _buildCollapsibleMessageText(
               textStyle: textStyle,
@@ -1716,6 +1720,62 @@ class MessageBubble extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+
+  Widget? _buildMentionIndicator(BuildContext context, TextStyle textStyle) {
+    final isShared =
+        conversation?.type == ConversationType.group ||
+        conversation?.type == ConversationType.channel;
+    if (!isShared || isMe) return null;
+    final username = context.read<UserProvider>().user?.username?.trim();
+    final normalized = message.text.toLowerCase();
+    final taggedEveryone = RegExp(
+      r'(?<![A-Za-z0-9_])@everyone\b',
+    ).hasMatch(normalized);
+    final taggedMe =
+        username != null &&
+        username.isNotEmpty &&
+        RegExp(
+          '(?<![A-Za-z0-9_])@${RegExp.escape(username.replaceFirst('@', '').toLowerCase())}\\b',
+        ).hasMatch(normalized);
+    if (!taggedEveryone && !taggedMe) return null;
+    final colors = Theme.of(context).colorScheme;
+    final label = taggedEveryone && taggedMe
+        ? 'You were tagged · Everyone was notified'
+        : taggedEveryone
+        ? 'Everyone was tagged'
+        : 'You were tagged';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.tertiaryContainer.withValues(alpha: .72),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.alternate_email_rounded,
+                size: 14,
+                color: colors.onTertiaryContainer,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: textStyle.copyWith(
+                  color: colors.onTertiaryContainer,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
