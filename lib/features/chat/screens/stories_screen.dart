@@ -1347,7 +1347,21 @@ bool _isImageStory(Story story) {
   // Some older story rows did not persist a MIME type. The stable media
   // endpoint still points to the image, so use its extension as a fallback.
   final path = Uri.tryParse(url)?.path.toLowerCase() ?? url.toLowerCase();
-  return RegExp(r'\.(jpe?g|png|gif|webp|heic|heif)(?:$|\?)').hasMatch(path);
+  if (RegExp(r'\.(jpe?g|png|gif|webp|heic|heif)(?:$|\?)').hasMatch(path)) {
+    return true;
+  }
+  // Stable `/api/media/<id>` URLs intentionally have no file extension. If
+  // an older row omitted its MIME type, treat an unclassified media object as
+  // an image unless its URL clearly identifies audio/video content.
+  final isVideo =
+      type == 'video' ||
+      type.startsWith('video/') ||
+      RegExp(r'\.(mp4|mov|m4v|webm|m3u8)(?:$|\?)').hasMatch(path);
+  final isAudio =
+      type == 'audio' ||
+      type.startsWith('audio/') ||
+      RegExp(r'\.(mp3|m4a|wav|aac|ogg)(?:$|\?)').hasMatch(path);
+  return !isVideo && !isAudio;
 }
 
 class _AddStatusGridTile extends StatelessWidget {
