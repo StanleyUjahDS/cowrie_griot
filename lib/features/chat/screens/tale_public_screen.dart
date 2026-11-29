@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../core/ui/scaffolds/gradient_scaffold.dart';
 import '../../../core/ui/widgets/griot_branded_container.dart';
+import '../../../core/ui/widgets/griot_avatar.dart';
 import '../../../core/ui/widgets/griot_feed_media.dart';
 import '../../../core/network/api_config.dart';
 import '../services/messaging_api_service.dart';
@@ -1117,6 +1118,72 @@ class _TalePublicScreenState extends State<TalePublicScreen>
     }
   }
 
+  Future<void> _showTaleInteractionActors(String kind) async {
+    final actorsFuture = context
+        .read<MessagingApiService>()
+        .getTaleInteractionActors(widget.taleId, kind);
+    final label = switch (kind) {
+      'upvotes' => 'Upvoted by',
+      'downvotes' => 'Downvoted by',
+      'retells' => 'Retold by',
+      'cotells' => 'Co-told by',
+      _ => 'Interactions',
+    };
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(sheetContext).height * .62,
+          child: FutureBuilder<List<Map<String, dynamic>>>(
+            future: actorsFuture,
+            builder: (context, snapshot) {
+              final actors = snapshot.data ?? const <Map<String, dynamic>>[];
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (snapshot.hasError) {
+                return const Center(child: Text('Interactions could not be loaded.'));
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                    child: Text(label, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900)),
+                  ),
+                  if (actors.isEmpty)
+                    const Expanded(child: Center(child: Text('No interactions yet.')))
+                  else
+                    Expanded(
+                      child: ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                        itemCount: actors.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 4),
+                        itemBuilder: (context, index) {
+                          final actor = actors[index];
+                          final name = (actor['displayName'] ?? actor['username'] ?? 'Griot user').toString();
+                          final username = actor['username']?.toString();
+                          return ListTile(
+                            leading: GriotAvatar(radius: 22, avatarUrl: actor['avatarUrl']?.toString()),
+                            title: Text(name, style: const TextStyle(fontWeight: FontWeight.w800)),
+                            subtitle: username == null || username.isEmpty
+                                ? null
+                                : Text(username.startsWith('@') ? username : '@$username'),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _commentComposer(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     // The reader route already wraps its body in SafeArea. Keeping this
@@ -1833,6 +1900,7 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                                     required String tooltip,
                                     required String count,
                                     required VoidCallback? onPressed,
+                                    VoidCallback? onCountPressed,
                                     Color? color,
                                     bool expand = true,
                                   }) {
@@ -1841,6 +1909,7 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                                       label: count,
                                       tooltip: tooltip,
                                       onTap: onPressed,
+                                      onLabelTap: onCountPressed,
                                       active: color != null,
                                       activeColor: color,
                                     );
@@ -1863,6 +1932,9 @@ class _TalePublicScreenState extends State<TalePublicScreen>
                                             count: '$upvotes',
                                             color: viewerUpvoted
                                                 ? colors.primary
+                                                : null,
+                                            onCountPressed: upvotes > 0
+                                                ? () => _showTaleInteractionActors('upvotes')
                                                 : null,
                                             onPressed: _voting
                                                 ? null

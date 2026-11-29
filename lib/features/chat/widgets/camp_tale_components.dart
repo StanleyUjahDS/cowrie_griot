@@ -449,6 +449,9 @@ class CampTaleActionButton extends StatelessWidget {
   final String label;
   final String tooltip;
   final VoidCallback? onTap;
+  /// Optional action for the numeric count. This lets a reaction icon keep
+  /// its normal toggle behavior while the count opens the actor list.
+  final VoidCallback? onLabelTap;
   final bool active;
   final Color? activeColor;
 
@@ -458,6 +461,7 @@ class CampTaleActionButton extends StatelessWidget {
     required this.label,
     required this.tooltip,
     required this.onTap,
+    this.onLabelTap,
     this.active = false,
     this.activeColor,
   });
@@ -483,12 +487,26 @@ class CampTaleActionButton extends StatelessWidget {
               if (label.isNotEmpty) ...[
                 const SizedBox(width: 5),
                 Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.socialAction.copyWith(color: color),
-                  ),
+                  child: onLabelTap == null
+                      ? Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.socialAction.copyWith(color: color),
+                        )
+                      : GestureDetector(
+                          onTap: onLabelTap,
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.socialAction.copyWith(
+                              color: color,
+                              decoration: TextDecoration.underline,
+                              decorationStyle: TextDecorationStyle.dotted,
+                            ),
+                          ),
+                        ),
                 ),
               ],
             ],
