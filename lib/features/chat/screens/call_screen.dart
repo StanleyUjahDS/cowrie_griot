@@ -519,6 +519,10 @@ class _CallScreenState extends State<CallScreen> {
         setState(() => _spaceParticipants = stableParticipants);
       }
       await _enforceCampfireAudioState(stableParticipants);
+      // Role changes can leave a device with the per-stream level/route that
+      // was active while it was only listening. Normalize every participant's
+      // playback baseline after the snapshot, not only on the promoted phone.
+      await _restoreCampfireAudioBaseline(stableParticipants);
     } catch (_) {
       // The active call remains usable if a participant refresh is delayed.
     } finally {
@@ -535,6 +539,27 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   bool _campfireMicUpdating = false;
+
+  Future<void> _restoreCampfireAudioBaseline(
+    List<SpaceParticipant> participants,
+  ) async {
+    if (_cleaningUp || !_engineCreated) return;
+    try {
+      final self = participants.where((item) => item.isSelf).firstOrNull;
+      if (_canCampfireSpeak(self)) {
+        await ZegoExpressEngine.instance.setCaptureVolume(100);
+      }
+      await ZegoExpressEngine.instance.setAllPlayStreamVolume(100);
+      // Preserve an explicit earpiece choice; otherwise keep Campfires on
+      // loudspeaker so a speaker promotion cannot inherit a quiet receiver
+      // route from the previous listener state.
+      if (_speakerEnabled) {
+        await ZegoExpressEngine.instance.setAudioRouteToSpeaker(true);
+      }
+    } catch (error) {
+      debugPrint('[Campfire][audio] baseline restore failed: $error');
+    }
+  }
 
   Future<void> _enforceCampfireAudioState(
     List<SpaceParticipant> participants,
@@ -660,6 +685,24 @@ class _CallScreenState extends State<CallScreen> {
             mode: widget.mode,
             callId: widget.initialCallId,
           );
+      // The Campfire list/deep link can be stale (older rows used `audio`,
+      // and a host may change format before someone joins). The realtime
+      // session is authoritative for the room format. Apply it before media
+      // setup so a video Campfire cannot silently enter the voice layout.
+      final authoritativeVideo = s.mode == 'video';
+      _videoCallActive = authoritativeVideo;
+      if (widget.conversationType == 'space' && authoritativeVideo) {
+        final camera = await Permission.camera.request();
+        if (!camera.isGranted) {
+          throw StateError(
+            'Camera permission is required for this video Campfire.',
+          );
+        }
+        final self = _spaceParticipants
+            .where((item) => item.isSelf)
+            .firstOrNull;
+        _videoEnabled = _canCampfireSpeak(self);
+      }
       activeRoomId = s.roomId;
       _campfireL3Enabled =
           widget.conversationType == 'space' && s.campfireL3Enabled;
@@ -1402,6 +1445,13 @@ class _CallScreenState extends State<CallScreen> {
 
   Future<void> _toggleScreenSharing() async {
     if (_cleaningUp || !_started) return;
+    if (widget.conversationType == 'space' && !_videoCallActive) {
+      _showCallNotice(
+        'Screen sharing unavailable',
+        'Screen sharing is available only in video Campfires.',
+      );
+      return;
+    }
     final self = _spaceParticipants.where((item) => item.isSelf).firstOrNull;
     final canSpeak =
         widget.conversationType != 'space' ||
@@ -1606,8 +1656,15 @@ class _CallScreenState extends State<CallScreen> {
         conversationId: widget.conversationId,
         mode: _videoCallActive ? 'video' : 'voice',
       );
+      final inviteLabel = switch (widget.conversationType) {
+        'space' => 'Campfire',
+        'group' => 'group call',
+        'channel' => 'channel call',
+        'public' => 'public call',
+        _ => 'Griot call',
+      };
       await SharePlus.instance.share(
-        ShareParams(text: 'Join my Griot call: $link'),
+        ShareParams(text: 'Join my Griot $inviteLabel: $link'),
       );
     } catch (e) {
       if (mounted) {
@@ -4250,11 +4307,11 @@ class _CallScreenState extends State<CallScreen> {
           ),
       ]);
     }
-    // Screen sharing is available in voice calls as well as video calls. It
-    // publishes a video track without turning on the user's camera, so a
-    // Campfire host or approved speaker can share slides, an app or their
-    // entire screen while keeping the room audio-only.
-    if (canSpeak) {
+    // Campfire screen sharing is a video-room feature. Voice Campfires stay
+    // audio-only so listeners never receive an unexpected video publisher.
+    final canShareScreen =
+        canSpeak && (widget.conversationType != 'space' || _videoCallActive);
+    if (canShareScreen) {
       controls.add(
         _CallControl(
           icon: _screenSharing
@@ -5134,8 +5191,23 @@ class _CampfireCommentsSheetState extends State<_CampfireCommentsSheet> {
                                       8,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: colors.surfaceContainerHighest,
-                                      borderRadius: BorderRadius.circular(17),
+                                      color: colors.surfaceContainerHighest
+                                          .withValues(alpha: .24),
+                                      borderRadius: BorderRadius.circular(18),
+                                      border: Border.all(
+                                        color: colors.outlineVariant.withValues(
+                                          alpha: .38,
+                                        ),
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: colors.shadow.withValues(
+                                            alpha: .16,
+                                          ),
+                                          blurRadius: 12,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ],
                                     ),
                                     child: Column(
                                       crossAxisAlignment:
