@@ -348,7 +348,13 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
             }
           }
           final railStories = representatives.values.toList()
-            ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+            ..sort((a, b) {
+              final viewedOrder = (a.viewed ? 1 : 0).compareTo(
+                b.viewed ? 1 : 0,
+              );
+              if (viewedOrder != 0) return viewedOrder;
+              return b.createdAt.compareTo(a.createdAt);
+            });
           final statusCounts = <String, int>{};
           for (final story in statuses) {
             statusCounts.update(

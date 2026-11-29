@@ -2964,7 +2964,13 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
           }
         }
         final stories = representatives.values.toList()
-          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          ..sort((a, b) {
+            // Keep unseen updates at the front, then use recency within each
+            // group so viewed circles naturally move behind them.
+            final viewedOrder = (a.viewed ? 1 : 0).compareTo(b.viewed ? 1 : 0);
+            if (viewedOrder != 0) return viewedOrder;
+            return b.createdAt.compareTo(a.createdAt);
+          });
         final backendOwnAvatar = own.isNotEmpty ? own.last.avatarUrl : null;
         return CampStatusRail(
           own: own,
