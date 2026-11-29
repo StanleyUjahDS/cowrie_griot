@@ -1562,6 +1562,7 @@ class MessageBubble extends StatelessWidget {
           final isLong =
               _isLongMessage ||
               _textExceedsPreview(
+                context,
                 constraints.maxWidth,
                 textStyle,
                 Directionality.of(context),
@@ -1715,6 +1716,7 @@ class MessageBubble extends StatelessWidget {
         final isLong =
             _isLongMessage ||
             _textExceedsPreview(
+              context,
               constraints.maxWidth,
               textStyle,
               Directionality.of(context),
@@ -1856,6 +1858,7 @@ class MessageBubble extends StatelessWidget {
       message.text.length > 900 || message.text.split('\n').length > 14;
 
   bool _textExceedsPreview(
+    BuildContext context,
     double maxWidth,
     TextStyle style,
     ui.TextDirection textDirection,
@@ -1864,7 +1867,9 @@ class MessageBubble extends StatelessWidget {
     final painter = TextPainter(
       text: TextSpan(text: message.text, style: style),
       textDirection: textDirection,
-      textScaler: const TextScaler.linear(1),
+      // Respect the app-wide text-size setting when deciding whether a
+      // message needs the Read more preview.
+      textScaler: MediaQuery.textScalerOf(context),
       maxLines: 12,
     )..layout(maxWidth: maxWidth);
     final exceeded = painter.didExceedMaxLines;
