@@ -373,6 +373,25 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     return members.take(5).toList(growable: false);
   }
 
+  bool get _showEveryoneMention =>
+      _mentionStart != null &&
+      (_mentionQuery.isEmpty || 'everyone'.startsWith(_mentionQuery));
+
+  void _insertMentionText(String value) {
+    final start = _mentionStart;
+    final cursor = controller.selection.baseOffset;
+    if (start == null || cursor < start) return;
+    final replacement = '@$value ';
+    final nextText = controller.text.replaceRange(start, cursor, replacement);
+    controller.value = controller.value.copyWith(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: start + replacement.length),
+      composing: TextRange.empty,
+    );
+    _mentionQuery = '';
+    _mentionStart = null;
+  }
+
   void _insertMention(ChatUser member) {
     final username = member.username?.trim();
     final start = _mentionStart;
@@ -1180,12 +1199,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                             ListView.builder(
                               controller: scrollController,
                               reverse: true,
-                              padding: const EdgeInsets.fromLTRB(
-                                12,
-                                16,
-                                12,
-                                12,
-                              ),
+                              padding: const EdgeInsets.fromLTRB(8, 16, 8, 12),
                               itemCount:
                                   provider
                                       .getMessagesForConversation(
@@ -1441,7 +1455,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       child: ListView.separated(
         shrinkWrap: true,
         padding: const EdgeInsets.symmetric(vertical: 4),
-        itemCount: _mentionSuggestions.length,
+        itemCount: _mentionSuggestions.length + (_showEveryoneMention ? 1 : 0),
         separatorBuilder: (_, _) => Divider(
           height: 1,
           indent: 58,
@@ -1449,7 +1463,27 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           color: colors.outlineVariant.withValues(alpha: .22),
         ),
         itemBuilder: (context, index) {
-          final member = _mentionSuggestions[index];
+          if (_showEveryoneMention && index == 0) {
+            return ListTile(
+              dense: true,
+              leading: CircleAvatar(
+                radius: 18,
+                backgroundColor: colors.primaryContainer,
+                child: Icon(
+                  Icons.groups_rounded,
+                  color: colors.onPrimaryContainer,
+                ),
+              ),
+              title: const Text(
+                '@everyone',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+              subtitle: const Text('Notify everyone in this group'),
+              onTap: () => _insertMentionText('everyone'),
+            );
+          }
+          final memberIndex = _showEveryoneMention ? index - 1 : index;
+          final member = _mentionSuggestions[memberIndex];
           return ListTile(
             dense: true,
             leading: GriotAvatar(radius: 18, avatarUrl: member.profileUrl),
