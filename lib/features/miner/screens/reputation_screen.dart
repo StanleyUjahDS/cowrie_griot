@@ -14,6 +14,7 @@ import '../../users/providers/user_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/ui/scaffolds/gradient_scaffold.dart';
 import '../../../core/ui/widgets/griot_loader.dart';
+import '../../../core/ui/widgets/griot_owner_badge.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/share_link_service.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -105,9 +106,18 @@ class _ReputationScreenState extends State<ReputationScreen> {
 
         return GradientScaffold(
           appBar: AppBar(
-            title: const Text(
-              'Reputation',
-              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+            title: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Reputation',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+                ),
+                if (user?.isOwner == true) ...[
+                  const SizedBox(width: 6),
+                  const GriotOwnerBadge(compact: true),
+                ],
+              ],
             ),
             backgroundColor: Colors.transparent,
             elevation: 0,
