@@ -2,7 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../config/app_config.dart';
 import '../../services/ad_service.dart';
-import 'native_ad.dart';
+import 'branded_native_ad_card.dart';
 
 enum CarouselItemType { ad, feature }
 
@@ -26,12 +26,14 @@ class GriotAdCarousel extends StatefulWidget {
   final List<CarouselItem> items;
   final double height;
   final Duration autoSwipeDuration;
+  final String adPlacement;
 
   const GriotAdCarousel({
     super.key,
     required this.items,
     this.height = 420,
     this.autoSwipeDuration = const Duration(seconds: 6),
+    this.adPlacement = 'Griot discovery',
   });
 
   @override
@@ -153,10 +155,14 @@ class _GriotAdCarouselState extends State<GriotAdCarousel> {
   }
 
   Widget _buildAdSlide(int index) {
-    return GriotNativeAd(
+    // Keep ads inside the same rounded, padded card as the surrounding
+    // Wallet/Game/Camp surfaces. The native creative gets a bounded height so
+    // its header and media never overflow the carousel viewport.
+    return BrandedNativeAdCard(
       key: ValueKey('levelplay-carousel-native-$index'),
+      placement: widget.adPlacement,
       compact: true,
-      height: widget.height - 48,
+      height: (widget.height - 98).clamp(190.0, 320.0),
     );
   }
 

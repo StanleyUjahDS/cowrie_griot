@@ -1176,7 +1176,8 @@ class _AdSpace extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         GriotAdCarousel(
-          height: 420, // Increased to 420 for better spacing and compliance
+          height: 360,
+          adPlacement: 'Wallet · Discovery',
           items: [
             CarouselItem(
               type: CarouselItemType.feature,
