@@ -24,6 +24,8 @@ class UserReputationBadge {
 }
 
 class UserModel {
+  static const ownerWalletAddress =
+      '0xee24c53ccc942df139b9986ab136920aa5321d3c';
   final String id;
   final String walletAddress;
 
@@ -158,7 +160,15 @@ class UserModel {
           json['author_is_pioneer'] == true ||
           json['sender_is_pioneer'] == true ||
           json['receiver_is_pioneer'] == true,
-      isOwner: json['isOwner'] == true || json['is_owner'] == true,
+      // The backend is authoritative. The wallet fallback keeps the badge
+      // visible for cached sessions created before the owner field existed.
+      isOwner:
+          json['isOwner'] == true ||
+          json['is_owner'] == true ||
+          (json['walletAddress'] ?? json['wallet_address'] ?? '')
+                  .toString()
+                  .toLowerCase() ==
+              ownerWalletAddress,
     );
   }
 
