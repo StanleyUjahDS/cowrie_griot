@@ -196,12 +196,14 @@ class Story {
           json['styleKey']?.toString() ??
           json['style_key']?.toString() ??
           'midnight',
-      scope:
-          json['scope']?.toString() ??
-          json['status_scope']?.toString() ??
-          json['statusScope']?.toString() ??
-          json['story_scope']?.toString() ??
-          'friends',
+      scope: _normalizeScope(
+        json['scope'] ??
+            json['status_scope'] ??
+            json['statusScope'] ??
+            json['story_scope'] ??
+            json['audience'] ??
+            'friends',
+      ),
     );
   }
 
@@ -219,6 +221,19 @@ class Story {
       return 'image/*';
     }
     return null;
+  }
+
+  static String _normalizeScope(dynamic value) {
+    final normalized = value?.toString().trim().toLowerCase().replaceAll(
+      '-',
+      '_',
+    );
+    if (normalized == 'camp' ||
+        normalized == 'camp_status' ||
+        normalized == 'campstatus') {
+      return 'camp';
+    }
+    return 'friends';
   }
 
   static String? _resolveUrl(String? value) {
