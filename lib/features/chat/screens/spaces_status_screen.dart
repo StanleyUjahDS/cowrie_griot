@@ -1089,15 +1089,11 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
     }
     input = unique;
     if (input.length < 2) return List<_LocalTale>.from(input);
-    // Public and Following are chronological social feeds. Re-ranking these
-    // pages locally by engagement made an older popular Tale stay above newly
-    // published content even after the API returned the fresh page. Only For
-    // You should apply recommendation scoring; the other feeds preserve the
-    // server cursor order so new Tales appear immediately and pagination is
-    // stable.
+    // Public and Following now arrive quality-ranked by the API. Preserve that
+    // order here; re-sorting by timestamp would undo the anti-spam ranking and
+    // make a burst of posts dominate the screen again.
     if (_taleFeed != 'for_you') {
-      return List<_LocalTale>.from(input)
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return List<_LocalTale>.from(input);
     }
     final now = DateTime.now();
     final preferred = _selectedTaleCategory == 'All'
