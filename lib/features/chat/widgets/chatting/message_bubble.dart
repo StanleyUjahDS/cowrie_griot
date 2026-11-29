@@ -622,6 +622,21 @@ class MessageBubble extends StatelessWidget {
                                       onReply(message);
                                     },
                                   ),
+                                  if (message.type == MessageType.sticker &&
+                                      message.mediaUrl != null &&
+                                      message.mediaUrl!.isNotEmpty)
+                                    _buildOptionTile(
+                                      context,
+                                      icon: Icons.bookmark_add_outlined,
+                                      label: 'Save to my stickers',
+                                      onTap: () async {
+                                        Navigator.pop(context);
+                                        await _saveStickerToLibrary(
+                                          parentContext,
+                                          message.mediaUrl!,
+                                        );
+                                      },
+                                    ),
                                   _buildOptionTile(
                                     context,
                                     icon: Icons.copy_rounded,
@@ -1995,6 +2010,30 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
+  Future<void> _saveStickerToLibrary(BuildContext context, String url) async {
+    try {
+      final lowerUrl = url.toLowerCase();
+      final isVideo = lowerUrl.contains('.mp4') ||
+          lowerUrl.contains('.mov') ||
+          lowerUrl.contains('.webm') ||
+          lowerUrl.contains('.m4v');
+      await StickerLibraryService.instance.addFromUrl(url, isVideo: isVideo);
+      if (context.mounted) {
+        NotificationService.showSuccess(
+          context,
+          'Sticker saved to your collection.',
+        );
+      }
+    } catch (error) {
+      if (context.mounted) {
+        NotificationService.showError(
+          context,
+          'Could not save sticker: $error',
+        );
+      }
+    }
+  }
+
   Future<void> _showStickerActions(
     BuildContext context,
     String url,
@@ -2028,22 +2067,7 @@ class MessageBubble extends StatelessWidget {
       FullscreenMediaViewer.show(context, url, isVideo: isVideo);
       return;
     }
-    try {
-      await StickerLibraryService.instance.addFromUrl(url, isVideo: isVideo);
-      if (context.mounted) {
-        NotificationService.showSuccess(
-          context,
-          'Sticker saved to your collection.',
-        );
-      }
-    } catch (error) {
-      if (context.mounted) {
-        NotificationService.showError(
-          context,
-          'Could not save sticker: $error',
-        );
-      }
-    }
+    await _saveStickerToLibrary(context, url);
   }
 
   Widget _buildStickerMessage(BuildContext context) {
@@ -2053,6 +2077,8 @@ class MessageBubble extends StatelessWidget {
         : colorScheme.onSurfaceVariant.withValues(alpha: 0.78);
 
     return GestureDetector(
+      // Stickers keep their large visual treatment, but long-press uses the
+      // same message action sheet as text and media messages.
       onLongPress: () => _showMessageOptions(context),
       onDoubleTap: () =>
           context.read<MessagingProvider>().toggleReaction(message.id, '❤️'),
