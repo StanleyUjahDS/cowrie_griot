@@ -63,6 +63,7 @@ class _LocalTale {
   final String? authorAvatarUrl;
   final bool authorIsPlus;
   final bool authorIsPioneer;
+  final bool authorIsOwner;
   final String? threadId;
   final int threadPosition;
   final int threadCount;
@@ -109,6 +110,7 @@ class _LocalTale {
     this.authorAvatarUrl,
     this.authorIsPlus = false,
     this.authorIsPioneer = false,
+    this.authorIsOwner = false,
     this.threadId,
     this.threadPosition = 1,
     this.threadCount = 1,
@@ -699,6 +701,11 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
                   author['is_pioneer'] == true ||
                   item['authorIsPioneer'] == true ||
                   item['author_is_pioneer'] == true,
+              authorIsOwner:
+                  author['isOwner'] == true ||
+                  author['is_owner'] == true ||
+                  item['authorIsOwner'] == true ||
+                  item['author_is_owner'] == true,
               threadId:
                   item['threadId']?.toString() ?? item['thread_id']?.toString(),
               threadPosition:
@@ -3416,6 +3423,7 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
                   avatarUrl: tale.authorAvatarUrl,
                   isPlus: tale.authorIsPlus,
                   isPioneer: tale.authorIsPioneer,
+                  isOwner: tale.authorIsOwner,
                   inlineBadges: [
                     if (tale.category.isNotEmpty)
                       _taleBadge(
