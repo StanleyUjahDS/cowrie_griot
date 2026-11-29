@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/ui/scaffolds/gradient_scaffold.dart';
 import '../../../core/ui/widgets/griot_branded_container.dart';
+import '../widgets/camp_card_shimmer.dart';
 
 /// Dedicated, local-only workspace for unfinished Tales.
 ///
@@ -32,25 +33,25 @@ class _TaleDraftsScreenState extends State<TaleDraftsScreen> {
   }
 
   Future<void> _loadDrafts() async {
-    final prefs = await SharedPreferences.getInstance();
-    var raw = prefs.getString(_storageKey);
-    if ((raw == null || raw.isEmpty) &&
-        (prefs.getString(_legacyStorageKey)?.isNotEmpty ?? false)) {
-      final legacy = jsonDecode(prefs.getString(_legacyStorageKey)!);
-      if (legacy is Map) {
-        final migratedRaw = jsonEncode([
-          {
-            'id': 'legacy-${DateTime.now().microsecondsSinceEpoch}',
-            ...Map<String, dynamic>.from(legacy),
-          },
-        ]);
-        raw = migratedRaw;
-        await prefs.setString(_storageKey, migratedRaw);
-        await prefs.remove(_legacyStorageKey);
-      }
-    }
     final loaded = <Map<String, dynamic>>[];
     try {
+      final prefs = await SharedPreferences.getInstance();
+      var raw = prefs.getString(_storageKey);
+      if ((raw == null || raw.isEmpty) &&
+          (prefs.getString(_legacyStorageKey)?.isNotEmpty ?? false)) {
+        final legacy = jsonDecode(prefs.getString(_legacyStorageKey)!);
+        if (legacy is Map) {
+          final migratedRaw = jsonEncode([
+            {
+              'id': 'legacy-${DateTime.now().microsecondsSinceEpoch}',
+              ...Map<String, dynamic>.from(legacy),
+            },
+          ]);
+          raw = migratedRaw;
+          await prefs.setString(_storageKey, migratedRaw);
+          await prefs.remove(_legacyStorageKey);
+        }
+      }
       final decoded = raw == null || raw.isEmpty ? const [] : jsonDecode(raw);
       if (decoded is List) {
         for (final item in decoded.whereType<Map>()) {
@@ -60,9 +61,15 @@ class _TaleDraftsScreenState extends State<TaleDraftsScreen> {
               .where((part) => part.trim().isNotEmpty)
               .toList(growable: false);
           if (parts.isEmpty) continue;
+          draft['id'] ??= 'draft-${DateTime.now().microsecondsSinceEpoch}';
           draft['parts'] = parts;
           loaded.add(draft);
         }
+      }
+      // Persist the normalized representation so legacy/malformed entries
+      // can still be resumed on the next open.
+      if (loaded.isNotEmpty) {
+        await prefs.setString(_storageKey, jsonEncode(loaded));
       }
     } catch (_) {
       // A malformed local draft must not block the Camp workspace.
@@ -106,7 +113,11 @@ class _TaleDraftsScreenState extends State<TaleDraftsScreen> {
         ],
       ),
       child: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const SingleChildScrollView(
+              physics: NeverScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(16, 18, 16, 32),
+              child: CampCardShimmer(tale: true, count: 2),
+            )
           : RefreshIndicator(
               onRefresh: _loadDrafts,
               child: _drafts.isEmpty
