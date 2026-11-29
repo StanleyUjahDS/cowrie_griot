@@ -404,6 +404,23 @@ class MessagingApiService {
     await _apiClient.delete(ApiConfig.messagingTaleBookmark(taleId));
   }
 
+  Future<List<Map<String, dynamic>>> getTaleInteractionActors(
+    String taleId,
+    String kind,
+  ) async {
+    final response = await _apiClient.get(
+      ApiConfig.messagingTaleInteractions(taleId, kind),
+      forceRefresh: true,
+    );
+    final data = _getData(response);
+    return data is List
+        ? data
+              .whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item))
+              .toList()
+        : const [];
+  }
+
   Future<Map<String, dynamic>> getTales({
     String feed = 'public',
     String? category,

@@ -104,6 +104,124 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     return null;
   }
 
+  Future<void> _showInteractionActors(
+    BuildContext context,
+    Map<String, dynamic> item,
+    String kind,
+  ) async {
+    final metadata = item['metadata'] is Map
+        ? Map<String, dynamic>.from(item['metadata'] as Map)
+        : null;
+    final taleId = _activityId(item, const [
+      'taleId',
+      'tale_id',
+      'targetTaleId',
+      'target_tale_id',
+      'entityId',
+      'entity_id',
+      'postId',
+      'post_id',
+    ], metadata: metadata);
+    if (taleId == null) return;
+    final labels = <String, String>{
+      'upvotes': 'Upvoted by',
+      'downvotes': 'Downvoted by',
+      'comments': 'Comments',
+      'retells': 'Retold by',
+      'cotells': 'Co-told by',
+      'bookmarks': 'Saved by',
+    };
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(sheetContext).height * .62,
+            child: FutureBuilder<List<Map<String, dynamic>>>(
+              future: context
+                  .read<MessagingProvider>()
+                  .getTaleInteractionActors(taleId, kind),
+              builder: (context, snapshot) {
+                final actors = snapshot.data ?? const <Map<String, dynamic>>[];
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                      child: Text(
+                        labels[kind] ?? 'Interactions',
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    if (snapshot.connectionState == ConnectionState.waiting)
+                      const Expanded(
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else if (snapshot.hasError)
+                      const Expanded(
+                        child: Center(
+                          child: Text('Interactions could not be loaded.'),
+                        ),
+                      )
+                    else if (actors.isEmpty)
+                      Expanded(child: Center(child: Text('No $kind yet.')))
+                    else
+                      Expanded(
+                        child: ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                          itemCount: actors.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 4),
+                          itemBuilder: (context, index) {
+                            final actor = actors[index];
+                            final name =
+                                (actor['displayName'] ??
+                                        actor['username'] ??
+                                        'Griot user')
+                                    .toString();
+                            final username = actor['username']?.toString();
+                            final content = actor['content']?.toString().trim();
+                            return ListTile(
+                              leading: GriotAvatar(
+                                radius: 22,
+                                avatarUrl: actor['avatarUrl']?.toString(),
+                              ),
+                              title: Text(
+                                name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              subtitle: content != null && content.isNotEmpty
+                                  ? Text(
+                                      content,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    )
+                                  : (username == null || username.isEmpty
+                                        ? null
+                                        : Text(
+                                            username.startsWith('@')
+                                                ? username
+                                                : '@$username',
+                                          )),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   String _formatRawTokenAmount(dynamic rawAmount, dynamic rawDecimals) {
     final raw = rawAmount?.toString().trim() ?? '';
     final decimals = int.tryParse(rawDecimals?.toString() ?? '') ?? 0;
@@ -519,6 +637,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               // returned by the API. Open that target instead of dropping the
               // user on a generic notification screen.
               onTap = _activityDestination(context, rawItem);
+              final interactionKind = switch (rawItem['type']?.toString()) {
+                'tale_upvote' => 'upvotes',
+                'tale_downvote' => 'downvotes',
+                'tale_comment' || 'tale_reply' => 'comments',
+                'tale_retell' => 'retells',
+                'tale_cotell' => 'cotells',
+                _ => null,
+              };
+              if (interactionKind != null) {
+                onTap = () =>
+                    _showInteractionActors(context, rawItem, interactionKind);
+              }
               final activityCount = rawItem['_activityCount'] as int? ?? 1;
               if (activityCount > 1) {
                 final actors =
@@ -545,11 +675,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               if (colorName == 'indigo') color = colors.primary;
               if (colorName == 'green') color = AppColors.success;
 
-              if (rawItem['type'] == 'tip_received') {
+              if (rawItem['type'] == 'tip_received' ||
+                  rawItem['type'] == 'tip_sent') {
                 final metadata = rawItem['metadata'] is Map
                     ? Map<String, dynamic>.from(rawItem['metadata'])
                     : <String, dynamic>{};
-                final isRecipient = rawItem['isRecipient'] != false;
+                final isRecipient =
+                    rawItem['type'] != 'tip_sent' &&
+                    rawItem['isRecipient'] != false;
                 final transactionHash = metadata['hash']?.toString();
                 final network = metadata['network']?.toString();
                 final amountText = _tipAmountText(metadata);

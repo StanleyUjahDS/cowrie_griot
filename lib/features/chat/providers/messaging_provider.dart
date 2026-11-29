@@ -542,8 +542,9 @@ class MessagingProvider extends ChangeNotifier {
           title = 'Request Withdrawn';
           message = '$actorName withdrew a connection request.';
           icon = Icons.undo_rounded;
-        } else if (type == 'tip_received') {
-          title = isRecipient ? 'Tip Received!' : 'Tip Sent';
+        } else if (type == 'tip_received' || type == 'tip_sent') {
+          final sentTip = type == 'tip_sent';
+          title = sentTip || !isRecipient ? 'Tip Sent' : 'Tip Received!';
           final asset = metadata['tokenSymbol']?.toString().trim();
           final rawAmount = metadata['amountRaw']?.toString();
           final decimals = int.tryParse(
@@ -562,7 +563,7 @@ class MessagingProvider extends ChangeNotifier {
                         summary.toUpperCase().contains(asset!.toUpperCase())
                     ? summary
                     : '$summary$assetLabel');
-          message = isRecipient
+          message = !sentTip && isRecipient
               ? '$actorName sent you $readableSummary.'
               : 'You sent $readableSummary to $actorName.';
           icon = Icons.volunteer_activism_outlined;
@@ -685,6 +686,11 @@ class MessagingProvider extends ChangeNotifier {
   }
 
   Future<void> loadMoreNotifications() => loadGenericNotifications();
+
+  Future<List<Map<String, dynamic>>> getTaleInteractionActors(
+    String taleId,
+    String kind,
+  ) => _apiService.getTaleInteractionActors(taleId, kind);
 
   /// Combines events produced by one blockchain transaction. A multi-recipient
   /// tip can create one activity row per recipient; showing the transaction
@@ -2721,6 +2727,7 @@ class MessagingProvider extends ChangeNotifier {
   Future<void> sendMessage(
     String conversationId,
     String content, {
+    String messageType = 'text',
     String? replyToMessageId,
     Map<String, dynamic>? tipData,
   }) async {
@@ -2745,6 +2752,7 @@ class MessagingProvider extends ChangeNotifier {
       status: MessageStatus.sending,
       createdAt: DateTime.now(),
       replyToMessageId: replyToMessageId,
+      type: messageType == 'tip' ? MessageType.tip : MessageType.text,
       tipData: tipData,
     );
 
@@ -2754,6 +2762,7 @@ class MessagingProvider extends ChangeNotifier {
       final realMessage = await _apiService.sendMessage(
         conversationId: conversationId,
         content: trimmed,
+        messageType: messageType,
         replyToMessageId: replyToMessageId,
         clientMessageId: clientMsgId,
         tipData: tipData,

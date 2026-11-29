@@ -590,6 +590,10 @@ class ApiConfig {
       '${messagingTale(taleId)}/view';
   static String messagingTaleVote(String taleId) =>
       '${messagingTale(taleId)}/vote';
+  static String messagingTaleInteractions(String taleId, String kind) =>
+      Uri.parse(
+        '${messagingTale(taleId)}/interactions',
+      ).replace(queryParameters: {'kind': kind}).toString();
   static String messagingTaleBoost(String taleId) =>
       '${messagingTale(taleId)}/boost';
 
