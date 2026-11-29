@@ -15,6 +15,7 @@ import '../../auth/services/auth_storage_service.dart';
 import '../widgets/chatting/voice_recording_sheet.dart';
 import '../widgets/status_video_editor.dart';
 import '../../../core/ui/widgets/griot_avatar.dart';
+import '../../../core/ui/widgets/griot_feed_media.dart';
 
 class StoriesScreen extends StatefulWidget {
   const StoriesScreen({super.key});
@@ -1338,6 +1339,17 @@ List<Color> _storyGradient(Color base, ColorScheme colors) => [
   Color.lerp(base, colors.shadow, .28) ?? base,
 ];
 
+bool _isImageStory(Story story) {
+  final url = story.mediaUrl?.trim();
+  if (url == null || url.isEmpty) return false;
+  final type = story.contentType?.trim().toLowerCase() ?? '';
+  if (type == 'image' || type.startsWith('image/')) return true;
+  // Some older story rows did not persist a MIME type. The stable media
+  // endpoint still points to the image, so use its extension as a fallback.
+  final path = Uri.tryParse(url)?.path.toLowerCase() ?? url.toLowerCase();
+  return RegExp(r'\.(jpe?g|png|gif|webp|heic|heif)(?:$|\?)').hasMatch(path);
+}
+
 class _AddStatusGridTile extends StatelessWidget {
   final VoidCallback onTap;
 
@@ -1440,9 +1452,7 @@ class _OwnStatusGridTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = Theme.of(context).colorScheme;
-    final hasImage =
-        story.mediaUrl != null &&
-        story.contentType?.startsWith('image/') == true;
+    final hasImage = _isImageStory(story);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(22),
@@ -1474,7 +1484,12 @@ class _OwnStatusGridTile extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               if (hasImage)
-                Image.network(story.mediaUrl!, fit: BoxFit.cover)
+                GriotFeedMedia(
+                  url: story.mediaUrl!,
+                  fit: BoxFit.cover,
+                  cacheWidth: 900,
+                  cacheHeight: 900,
+                )
               else
                 Container(
                   padding: const EdgeInsets.all(18),
@@ -1606,9 +1621,7 @@ class _StoryGridTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = Theme.of(context).colorScheme;
-    final hasImage =
-        story.mediaUrl != null &&
-        story.contentType?.startsWith('image/') == true;
+    final hasImage = _isImageStory(story);
     final hasVideo =
         story.mediaUrl != null &&
         (story.contentType?.toLowerCase() == 'video' ||
@@ -1657,14 +1670,11 @@ class _StoryGridTile extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     if (hasImage)
-                      Image.network(
-                        story.mediaUrl!,
+                      GriotFeedMedia(
+                        url: story.mediaUrl!,
                         fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) =>
-                            _statusPlaceholder(
-                              colors,
-                              styleKey: story.styleKey,
-                            ),
+                        cacheWidth: 900,
+                        cacheHeight: 900,
                       )
                     else if (hasVideo)
                       _StatusVideoThumbnail(
