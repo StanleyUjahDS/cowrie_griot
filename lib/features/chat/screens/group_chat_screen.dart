@@ -114,6 +114,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   DateTime? _visibleMessageDate;
   bool _dateUpdateScheduled = false;
   bool _showVisibleDateHeader = false;
+  bool _paginationEdgeArmed = true;
   Timer? _visibleDateHeaderTimer;
   int _initialUnreadCount = 0;
   bool _newMessagesIndicatorArmed = false;
@@ -417,8 +418,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   void _onScrollChanged() {
     if (!scrollController.hasClients) return;
     _clearNewMessagesIndicatorIfRead();
-    if (scrollController.position.extentAfter < 500 &&
-        _messagingProvider?.hasMoreMessages(widget.conversationId) == true) {
+    final nearPaginationEdge = scrollController.position.extentAfter < 500;
+    if (!nearPaginationEdge) _paginationEdgeArmed = true;
+    if (nearPaginationEdge &&
+        _paginationEdgeArmed &&
+        _messagingProvider?.hasMoreMessages(widget.conversationId) == true &&
+        _messagingProvider?.isLoadingMessages(widget.conversationId) != true) {
+      _paginationEdgeArmed = false;
       unawaited(_messagingProvider!.loadMessages(widget.conversationId));
     }
     _visibleDateHeaderTimer?.cancel();

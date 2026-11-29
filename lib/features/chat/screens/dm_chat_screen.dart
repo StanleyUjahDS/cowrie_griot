@@ -113,6 +113,9 @@ class _DMChatScreenState extends State<DMChatScreen> {
   DateTime? _visibleMessageDate;
   bool _dateUpdateScheduled = false;
   bool _showVisibleDateHeader = false;
+  // Prevent reverse-list pagination from retriggering on every layout tick
+  // while the viewport remains at the loading edge.
+  bool _paginationEdgeArmed = true;
   Timer? _visibleDateHeaderTimer;
   bool _loading = false;
   int _initialUnreadCount = 0;
@@ -629,9 +632,14 @@ class _DMChatScreenState extends State<DMChatScreen> {
     if (!scrollController.hasClients) return;
     _clearNewMessagesIndicatorIfRead();
     final conversationId = _conversationId;
+    final nearPaginationEdge = scrollController.position.extentAfter < 500;
+    if (!nearPaginationEdge) _paginationEdgeArmed = true;
     if (conversationId != null &&
-        scrollController.position.extentAfter < 500 &&
-        _messagingProvider?.hasMoreMessages(conversationId) == true) {
+        nearPaginationEdge &&
+        _paginationEdgeArmed &&
+        _messagingProvider?.hasMoreMessages(conversationId) == true &&
+        _messagingProvider?.isLoadingMessages(conversationId) != true) {
+      _paginationEdgeArmed = false;
       unawaited(_messagingProvider!.loadMessages(conversationId));
     }
     _visibleDateHeaderTimer?.cancel();
