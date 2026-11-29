@@ -15,6 +15,7 @@ import '../../users/providers/user_provider.dart';
 import 'status_viewer_screen.dart';
 import '../widgets/status_video_editor.dart';
 import '../widgets/camp_card_shimmer.dart';
+import '../widgets/camp_tale_components.dart';
 
 /// Camp-scoped status updates. They use the existing 24-hour status engine,
 /// but stay separate from personal Messenger statuses.
@@ -400,6 +401,14 @@ class _CampStatusScreenState extends State<CampStatusScreen> {
                         ),
                       );
                     },
+            ),
+            // A single compact native placement keeps the status surface
+            // useful while browsing without inserting ads into the full-screen
+            // status viewer or between a user's status items.
+            const SizedBox(height: 14),
+            const CampNativeAdCard(
+              placement: 'Camp Status',
+              compact: true,
             ),
           ];
           // Camp Status is represented by the circular rail. Keep this route
