@@ -8,6 +8,7 @@ import '../../../core/ui/widgets/griot_branded_container.dart';
 import '../../../core/ui/widgets/griot_avatar.dart';
 import '../../../core/ui/widgets/griot_plus_badge.dart';
 import '../../../core/ui/widgets/griot_pioneer_badge.dart';
+import '../../../core/ui/widgets/griot_owner_badge.dart';
 import '../../../core/ui/widgets/branded_native_ad_card.dart';
 import '../../../core/theme/app_text.dart';
 import '../services/messaging_api_service.dart';
@@ -449,6 +450,7 @@ class CampTaleActionButton extends StatelessWidget {
   final String label;
   final String tooltip;
   final VoidCallback? onTap;
+
   /// Optional action for the numeric count. This lets a reaction icon keep
   /// its normal toggle behavior while the count opens the actor list.
   final VoidCallback? onLabelTap;
@@ -722,6 +724,7 @@ class CampTaleHeader extends StatelessWidget {
     this.onAuthorTap,
     this.isPlus = false,
     this.isPioneer = false,
+    this.isOwner = false,
     this.badges = const [],
     this.inlineBadges = const [],
     this.attribution,
@@ -733,6 +736,7 @@ class CampTaleHeader extends StatelessWidget {
   final VoidCallback? onAuthorTap;
   final bool isPlus;
   final bool isPioneer;
+  final bool isOwner;
   final List<Widget> badges;
   final List<Widget> inlineBadges;
   final Widget? attribution;
@@ -774,6 +778,10 @@ class CampTaleHeader extends StatelessWidget {
                       if (isPioneer) ...[
                         const SizedBox(width: 4),
                         const GriotPioneerBadge(compact: true),
+                      ],
+                      if (isOwner) ...[
+                        const SizedBox(width: 4),
+                        const GriotOwnerBadge(compact: true),
                       ],
                     ],
                   ),

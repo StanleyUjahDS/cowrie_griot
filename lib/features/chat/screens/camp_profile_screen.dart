@@ -17,6 +17,7 @@ import '../../../core/ui/widgets/griot_feed_media.dart';
 import '../../../core/ui/widgets/griot_branded_container.dart';
 import '../../../core/ui/widgets/griot_plus_badge.dart';
 import '../../../core/ui/widgets/griot_pioneer_badge.dart';
+import '../../../core/ui/widgets/griot_owner_badge.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/share_link_service.dart';
 import '../../../core/services/navigation_scroll_service.dart';
@@ -399,7 +400,9 @@ class _CampProfileScreenState extends State<CampProfileScreen>
         apiClient: context.read<ApiClient>(),
       ).getCampProfile(id);
       if (mounted) setState(() => _campProfile = data);
-      if (mounted && widget.isPublic && id != context.read<UserProvider>().user?.id) {
+      if (mounted &&
+          widget.isPublic &&
+          id != context.read<UserProvider>().user?.id) {
         try {
           final notifications = await MessagingApiService(
             apiClient: context.read<ApiClient>(),
@@ -909,80 +912,95 @@ class _CampProfileScreenState extends State<CampProfileScreen>
         onNotification: (_) => false,
         child: Stack(
           children: [
-            CustomScrollView(
-              controller: _profileScrollController,
-              physics: campScrollPhysics,
-              slivers: [
-                if (_loadingPublicUser)
-                  const SliverToBoxAdapter(
-                    child: LinearProgressIndicator(minHeight: 2),
+            RefreshIndicator(
+              triggerMode: RefreshIndicatorTriggerMode.anywhere,
+              onRefresh: () async {
+                final profileId =
+                    _loadedPublicUser?.id ??
+                    widget.profileUser?.id ??
+                    widget.profileIdentifier ??
+                    context.read<UserProvider>().user?.id;
+                await Future.wait([
+                  _loadCampProfile(userId: profileId),
+                  if (widget.isPublic) _loadPublicUser(),
+                  if (!widget.isPublic) _loadCampGoldBalance(),
+                ]);
+              },
+              child: CustomScrollView(
+                controller: _profileScrollController,
+                physics: campScrollPhysics,
+                slivers: [
+                  if (_loadingPublicUser)
+                    const SliverToBoxAdapter(
+                      child: LinearProgressIndicator(minHeight: 2),
+                    ),
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                    sliver: SliverToBoxAdapter(
+                      child: _profileCard(context, user, name, username),
+                    ),
                   ),
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-                  sliver: SliverToBoxAdapter(
-                    child: _profileCard(context, user, name, username),
+                  // The tab bar belongs to the scroll view rather than an
+                  // overlay Stack. This keeps Tales, Campfires and Interactions
+                  // persistent and correctly pinned while the selected feed
+                  // continues scrolling underneath it.
+                  SliverPersistentHeader(
+                    pinned: true,
+                    delegate: _CampProfileTabsHeader(
+                      controller: _tabController,
+                      colors: colors,
+                    ),
                   ),
-                ),
-                // The tab bar belongs to the scroll view rather than an
-                // overlay Stack. This keeps Tales, Campfires and Interactions
-                // persistent and correctly pinned while the selected feed
-                // continues scrolling underneath it.
-                SliverPersistentHeader(
-                  pinned: true,
-                  delegate: _CampProfileTabsHeader(
-                    controller: _tabController,
-                    colors: colors,
-                  ),
-                ),
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(
-                    12,
-                    14,
-                    12,
-                    96 + MediaQuery.viewPaddingOf(context).bottom,
-                  ),
-                  sliver: SliverToBoxAdapter(
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 260),
-                      reverseDuration: const Duration(milliseconds: 180),
-                      switchInCurve: Curves.easeOutCubic,
-                      switchOutCurve: Curves.easeInCubic,
-                      layoutBuilder: (currentChild, previousChildren) =>
-                          ClipRect(
-                            child: Stack(
-                              alignment: Alignment.topCenter,
-                              clipBehavior: Clip.hardEdge,
-                              children: [...previousChildren, ?currentChild],
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      12,
+                      14,
+                      12,
+                      96 + MediaQuery.viewPaddingOf(context).bottom,
+                    ),
+                    sliver: SliverToBoxAdapter(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 260),
+                        reverseDuration: const Duration(milliseconds: 180),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        layoutBuilder: (currentChild, previousChildren) =>
+                            ClipRect(
+                              child: Stack(
+                                alignment: Alignment.topCenter,
+                                clipBehavior: Clip.hardEdge,
+                                children: [...previousChildren, ?currentChild],
+                              ),
                             ),
-                          ),
-                      transitionBuilder: (child, animation) {
-                        final curved = CurvedAnimation(
-                          parent: animation,
-                          curve: Curves.easeOutCubic,
-                        );
-                        return FadeTransition(
-                          opacity: curved,
-                          child: SlideTransition(
-                            position: Tween<Offset>(
-                              begin: const Offset(.035, 0),
-                              end: Offset.zero,
-                            ).animate(curved),
-                            child: child,
-                          ),
-                        );
-                      },
-                      child: KeyedSubtree(
-                        key: ValueKey(_selectedTab),
-                        child: _selectedTab == 0
-                            ? _talesTab(context)
-                            : _selectedTab == 1
-                            ? _campfiresTab(context)
-                            : _activityTab(context),
+                        transitionBuilder: (child, animation) {
+                          final curved = CurvedAnimation(
+                            parent: animation,
+                            curve: Curves.easeOutCubic,
+                          );
+                          return FadeTransition(
+                            opacity: curved,
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(.035, 0),
+                                end: Offset.zero,
+                              ).animate(curved),
+                              child: child,
+                            ),
+                          );
+                        },
+                        child: KeyedSubtree(
+                          key: ValueKey(_selectedTab),
+                          child: _selectedTab == 0
+                              ? _talesTab(context)
+                              : _selectedTab == 1
+                              ? _campfiresTab(context)
+                              : _activityTab(context),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
@@ -1005,6 +1023,8 @@ class _CampProfileScreenState extends State<CampProfileScreen>
         user?.isPlus == true || _campProfileFlag('is_plus', 'isPlus');
     final isPioneer =
         user?.isPioneer == true || _campProfileFlag('is_pioneer', 'isPioneer');
+    final isOwner =
+        user?.isOwner == true || _campProfileFlag('is_owner', 'isOwner');
     final bio = user?.bio?.trim();
     final bannerUrl = _taleMediaUrl(
       _campProfile?['banner_url'] ?? _campProfile?['bannerUrl'],
@@ -1092,6 +1112,10 @@ class _CampProfileScreenState extends State<CampProfileScreen>
                             if (isPioneer) ...[
                               const SizedBox(width: 4),
                               const GriotPioneerBadge(compact: true),
+                            ],
+                            if (isOwner) ...[
+                              const SizedBox(width: 4),
+                              const GriotOwnerBadge(compact: true),
                             ],
                           ],
                         ),
@@ -1209,7 +1233,9 @@ class _CampProfileScreenState extends State<CampProfileScreen>
                               ? const SizedBox(
                                   width: 18,
                                   height: 18,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
                                 )
                               : Icon(
                                   _authorTaleNotifications
@@ -1878,6 +1904,11 @@ class _CampProfileScreenState extends State<CampProfileScreen>
                 avatarUrl: avatarUrl,
                 isPlus: authorIsPlus,
                 isPioneer: authorIsPioneer,
+                isOwner:
+                    nestedAuthor['isOwner'] == true ||
+                    nestedAuthor['is_owner'] == true ||
+                    tale['isOwner'] == true ||
+                    tale['is_owner'] == true,
                 inlineBadges: [
                   if (category.trim().isNotEmpty)
                     _campTaleBadge(
@@ -2675,9 +2706,9 @@ class _CampProfileScreenState extends State<CampProfileScreen>
           '${campfire['title'] ?? 'Campfire'}',
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w900,
-          ),
+          style: Theme.of(
+            context,
+          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
         ),
         subtitle: Padding(
           padding: const EdgeInsets.only(top: 5),
@@ -2923,6 +2954,7 @@ class _CampProfileScreenState extends State<CampProfileScreen>
                   avatarUrl: profileAuthor?.avatarUrl,
                   isPlus: profileAuthor?.isPlus == true,
                   isPioneer: profileAuthor?.isPioneer == true,
+                  isOwner: profileAuthor?.isOwner == true,
                   subtitle: [
                     if (profileAuthor?.formattedUsername.isNotEmpty == true)
                       profileAuthor!.formattedUsername,
@@ -3478,11 +3510,18 @@ class _CampProfileScreenState extends State<CampProfileScreen>
       if (mounted) {
         NotificationService.showInfo(
           context,
-          next ? 'You will be notified about new Tales.' : 'Tale notifications turned off.',
+          next
+              ? 'You will be notified about new Tales.'
+              : 'Tale notifications turned off.',
         );
       }
     } catch (error) {
-      if (mounted) NotificationService.showError(context, 'Could not update Tale notifications: $error');
+      if (mounted) {
+        NotificationService.showError(
+          context,
+          'Could not update Tale notifications: $error',
+        );
+      }
     } finally {
       if (mounted) setState(() => _updatingAuthorTaleNotifications = false);
     }

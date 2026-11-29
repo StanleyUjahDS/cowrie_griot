@@ -39,6 +39,7 @@ class UserModel {
   final bool isOnline;
   final bool isPlus;
   final bool isPioneer;
+  final bool isOwner;
 
   const UserModel({
     required this.id,
@@ -54,6 +55,7 @@ class UserModel {
     this.isOnline = false,
     this.isPlus = false,
     this.isPioneer = false,
+    this.isOwner = false,
   });
 
   String get effectiveName {
@@ -156,6 +158,7 @@ class UserModel {
           json['author_is_pioneer'] == true ||
           json['sender_is_pioneer'] == true ||
           json['receiver_is_pioneer'] == true,
+      isOwner: json['isOwner'] == true || json['is_owner'] == true,
     );
   }
 
@@ -174,6 +177,7 @@ class UserModel {
       'isOnline': isOnline,
       'isPlus': isPlus,
       'isPioneer': isPioneer,
+      'isOwner': isOwner,
     };
   }
 
@@ -191,6 +195,7 @@ class UserModel {
     bool? isOnline,
     bool? isPlus,
     bool? isPioneer,
+    bool? isOwner,
   }) {
     return UserModel(
       id: id ?? this.id,
@@ -206,6 +211,7 @@ class UserModel {
       isOnline: isOnline ?? this.isOnline,
       isPlus: isPlus ?? this.isPlus,
       isPioneer: isPioneer ?? this.isPioneer,
+      isOwner: isOwner ?? this.isOwner,
     );
   }
 }

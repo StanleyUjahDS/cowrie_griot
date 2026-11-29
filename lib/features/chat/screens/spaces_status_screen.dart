@@ -1760,11 +1760,21 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
         child: NotificationListener<ScrollNotification>(
           onNotification: (_) => false,
           child: RefreshIndicator(
+            // Camp uses a persistent header/navigation overlay, so allow the
+            // gesture to begin anywhere in the feed after the user has
+            // scrolled. The list still springs back to the edge, but a pull
+            // is never mistaken for a normal scroll-to-top gesture.
+            triggerMode: RefreshIndicatorTriggerMode.anywhere,
             onRefresh: () async {
+              final storiesProvider = context.read<StoriesProvider>();
+              final messagingProvider = _messagingProvider;
               await Future.wait([
                 _loadSpaces(forceRefresh: true),
                 _loadUpcomingSpaces(forceRefresh: true),
                 _loadTales(),
+                storiesProvider.load(scope: 'camp', forceRefresh: true),
+                if (messagingProvider != null)
+                  messagingProvider.refreshNotifications(),
               ]);
             },
             child: ListView(
@@ -2346,6 +2356,8 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
               CampTaleHeader(
                 authorName: authorName,
                 avatarUrl: avatarUrl,
+                isOwner:
+                    author['isOwner'] == true || author['is_owner'] == true,
                 subtitle: 'Tale',
                 inlineBadges: [
                   _taleBadge(
@@ -5046,10 +5058,9 @@ class _SpacesStatusScreenState extends State<SpacesStatusScreen>
             padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
             child: Text(
               'Finding live Campfires…',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontWeight: FontWeight.w800),
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
             ),
           ),
           const CampCardShimmer(tale: false, count: 2),
