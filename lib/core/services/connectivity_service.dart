@@ -17,11 +17,17 @@ class ConnectivityService extends ChangeNotifier {
   bool _isInitialized = false;
   ToastificationItem? _currentToast;
   Timer? _pendingStatusTimer;
+  DateTime? _lastBackendReachableAt;
 
   /// An API response is stronger evidence of reachability than a transient
   /// connectivity plugin event. Keep the banner state aligned with reality
   /// when the app has successfully reached the backend.
   void markOnline() {
+    // A successful API response is authoritative. Cancel a delayed
+    // connectivity callback that was queued before the response arrived so
+    // it cannot immediately put the app back into the offline state.
+    _pendingStatusTimer?.cancel();
+    _lastBackendReachableAt = DateTime.now();
     if (_isOnline) {
       if (_currentToast != null) {
         toastification.dismiss(_currentToast!);
@@ -60,6 +66,18 @@ class ConnectivityService extends ChangeNotifier {
     final bool online =
         results.isNotEmpty &&
         !results.every((r) => r == ConnectivityResult.none);
+
+    // connectivity_plus reports the available link, not end-to-end internet
+    // reachability. On iOS it can briefly emit `none` while a request is
+    // succeeding over Wi-Fi/cellular. Do not replace a recently confirmed
+    // backend connection with a misleading offline banner.
+    final lastReachable = _lastBackendReachableAt;
+    if (!online &&
+        lastReachable != null &&
+        DateTime.now().difference(lastReachable) <
+            const Duration(seconds: 15)) {
+      return;
+    }
 
     if (_isOnline != online) {
       final bool wasInitiallyTrue = _isOnline;
